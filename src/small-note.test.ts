@@ -93,7 +93,7 @@ describe('small-note collapse: contracts', () => {
         const { title, suffix } = goForwardDenseParts(c);
         expect(title).toBe('Standup | Daily sync');
         expect(suffix).toContain('pageType: meetings');
-        expect(embedInput(c)).toBe(`${title}\n\n${c.content}\n\n${suffix}`);
+        expect(embedInput(c)).toBe(`title: ${title} | text: ${c.content}\n\n${suffix}`);
     });
 
     it('token boundary: collapses at exactly the limit, not one over', async () => {

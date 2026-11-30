@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { MarkdownChunker, goForwardDenseParts } from './chunker';
+import { CHUNKER_VERSION, MarkdownChunker, goForwardDenseParts } from './chunker';
 import { embedInput } from './token-budget';
+import type { Chunk } from './types';
 
 // The go-forward keyed dense channel (CHUNKER_VERSION 11, goForwardDenseParts):
 // keyed `key: value` suffix, tags→BM25, machinery/date/shape offenders dropped,
@@ -63,11 +64,25 @@ describe('go-forward keyed dense channel', () => {
         expect(title).toBe('Alex Goel | RG > Overview');  // "Alex" dropped, "RG" kept
     });
 
-    it('embedInput composes denseTitle \\n\\n content \\n\\n keyed suffix', () => {
+    it('embedInput wraps denseTitle, content and keyed suffix in EmbeddingGemma document prompt format', () => {
+        const { title, suffix } = goForwardDenseParts(overview);
         const text = embedInput(overview);
-        expect(text.startsWith('Alex Goel | RG > Overview\n\n')).toBe(true);
+        expect(text).toBe(`title: ${title} | text: ${overview.content}\n\n${suffix}`);
         expect(text).toContain('pageType: people');
         expect(text).not.toContain('| Alex |');   // deduped alias absent from dense title
+        expect(CHUNKER_VERSION).toBe(13);
+    });
+
+    it('embedInput uses "none" when chunk title is empty or whitespace', () => {
+        const untitled: Chunk = {
+            ...overview,
+            title: '   ',
+            heading_path: [],
+            content: 'Содержимое заметки без имени',
+            metadata: { tags: [], aliases: [], created: null, modified: null, properties: {} },
+            denseSuffix: undefined,
+        };
+        expect(embedInput(untitled)).toBe('title: none | text: Содержимое заметки без имени');
     });
 
     it('notes without aliases leave the title untouched', () => {

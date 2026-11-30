@@ -352,12 +352,12 @@ describe('dense suffix (frontmatter-into-dense)', () => {
             content: 'great patio downtown',
             metadata: { ...META, properties: { cuisine: 'Thai', pageType: 'places' } },
         });
-        expect(embedInput(c)).toBe('Note > Section\n\ngreat patio downtown\n\ncuisine: Thai. pageType: places');
+        expect(embedInput(c)).toBe('title: Note > Section | text: great patio downtown\n\ncuisine: Thai. pageType: places');
     });
 
-    it('absent suffix leaves embedInput as the bare title\\n\\ncontent', () => {
+    it('absent suffix leaves embedInput as title: ... | text: ...', () => {
         const c = mkChunk({ content: 'great patio downtown' });
-        expect(embedInput(c)).toBe('Note > Section\n\ngreat patio downtown');
+        expect(embedInput(c)).toBe('title: Note > Section | text: great patio downtown');
     });
 
     it('split parts keep the keyed suffix, stay ≤ budget WITH it, and hash the proxy into the id', async () => {
@@ -443,7 +443,7 @@ describe('padding collapse + count gate (issue #4)', () => {
 
     it('embedInput collapses padding and caps at the lossless char bound', () => {
         const padded = mkChunk({ content: `x${' '.repeat(100)}y` });
-        expect(embedInput(padded)).toBe(`${padded.title}\n\nx y`);
+        expect(embedInput(padded)).toBe(`title: ${padded.title} | text: x y`);
         const huge = mkChunk({ content: 'y'.repeat(40_000) });
         expect(embedInput(huge).length).toBe(TOKEN_BUDGET * MAX_COLLAPSED_CHARS_PER_TOKEN);
     });

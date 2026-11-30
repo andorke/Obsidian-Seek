@@ -169,7 +169,10 @@ export function chunkIdFor(notePath: string, title: string, content: string, den
 // boundaries, titles and ids of those notes change, so a v11 sidecar's vectors
 // for them are unreproducible here. Small sections inside larger notes are
 // untouched.
-export const CHUNKER_VERSION = 12;
+// v13 (2026-11-30): EmbeddingGemma document prompt format in token-budget.ts
+// embedInput (`title: <title|none> | text: <body>`) changes embedded bytes and
+// token-budget split boundaries, so bump to invalidate pre-v13 sidecars/caches.
+export const CHUNKER_VERSION = 13;
 
 // A cleaned body with no line outside a heading marker. cleanDenseBody keeps
 // headings verbatim (`# Text`), so the check is lexical: such a body contributes

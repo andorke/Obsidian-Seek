@@ -181,8 +181,9 @@ export function embedInput(c: Chunk): string {
     // only; it is NOT what gets embedded, and since v12 splitChunk no longer
     // budgets against it either.
     const { title, suffix } = goForwardDenseParts(c);
-    const base = `${title}\n\n${c.content}`;
-    const full = suffix ? `${base}\n\n${suffix}` : base;
+    const safeTitle = title.trim() || 'none';
+    const body = suffix ? `${c.content}\n\n${suffix}` : c.content;
+    const full = `title: ${safeTitle} | text: ${body}`;
     // Collapse + hard char cap (issue #4 defenses, header comment). The cap is
     // lossless for the dense channel: post-collapse, 512 tokens always lie
     // inside the first TOKEN_BUDGET × MAX_COLLAPSED_CHARS_PER_TOKEN chars, so
