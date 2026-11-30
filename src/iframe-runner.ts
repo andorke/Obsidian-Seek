@@ -750,9 +750,8 @@ function createSentenceEmbeddingRunner(model, tokenizer) {
 // M=seq_len). v4's 1.26-dev ORT-Web optimizes that kernel — which is the
 // whole reason v4 is a hard floor, not an upgrade-when-convenient.
 //
-// tryWebgpu prefers the model_no_gather_q4 variant when reachable (leaner
-// 1333-node graph, better-coalesced memory access vs plain model_q4's
-// GatherBlockQuantized embedding-table path), falling back transparently.
+// tryWebgpu uses WEBGPU_MODEL_FILE_NAME first when the model spec defines one
+// (falling back transparently to stock model_q4).
 // fp32 last: weight size ~6× heavier (1.23 GB) but always works if it fits
 // in maxBufferSize — the lifeboat rung if q4 shaders ever fail to compile.
 //

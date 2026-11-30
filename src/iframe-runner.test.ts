@@ -203,12 +203,12 @@ describe('EmbeddingGemma runtime helpers (sentence_embedding + query prefix)', (
         expect(disposed).toEqual(['input_ids', 'attention_mask', 'last_hidden_state']);
     });
 
-    it('emitted iframe child injects Gemma spec constants, applies QUERY_PREFIX before bucketing, and tries model_no_gather on WebGPU', () => {
+    it('emitted iframe child injects Gemma spec constants, applies QUERY_PREFIX before bucketing, and uses stock model_q4 on WebGPU', () => {
         const script = buildChildScript('https://example.com/cdn', ACTIVE_MODEL_SPEC.dim);
         expect(script).toContain('const OUTPUT_DIM = 768;');
         expect(script).toContain('const OUTPUT_MODE = "sentence_embedding";');
         expect(script).toContain('const SUPPORTS_WGSL = false;');
-        expect(script).toContain('const WEBGPU_MODEL_FILE_NAME = "model_no_gather";');
+        expect(script).toContain('const WEBGPU_MODEL_FILE_NAME = null;');
         expect(script).toContain('const QUERY_PREFIX = "task: search result | query: ";');
 
         // QUERY_PREFIX must be applied BEFORE tokenizing for selectQueryBucket.

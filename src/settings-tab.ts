@@ -25,6 +25,26 @@ import {
 } from './platform';
 import { enumerateDatePropertyNames } from './prop-types';
 import { ACTIVE_MODEL_SPEC } from './model-registry';
+import { shouldIndexPath } from './search';
+
+export function parseReindexProgress(msg: string): { files?: number; chunks?: number } {
+    const fm = msg.match(/Indexed\s+([\d,]+)\s+files/i);
+    const cm = msg.match(/([\d,]+)\s+chunks/i);
+    return {
+        ...(fm ? { files: parseInt(fm[1].replace(/,/g, ''), 10) } : {}),
+        ...(cm ? { chunks: parseInt(cm[1].replace(/,/g, ''), 10) } : {}),
+    };
+}
+
+function reindexPercent(done: number, total: number): number {
+    return total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+}
+
+export function formatReindexProgressLabel(done: number, total: number, chunks = 0): string {
+    const pct = reindexPercent(done, total);
+    const base = `${done.toLocaleString()} / ${total.toLocaleString()} notes · ${pct}%`;
+    return chunks > 0 ? `${base} · ${chunks.toLocaleString()} chunks` : base;
+}
 
 // Design B: how long a resume may sit in the pre-embed reconcile before the row
 // shows "Resuming…". Below this, the resume goes straight to "Indexing…" — the
@@ -165,6 +185,7 @@ export class SeekSettingTab extends PluginSettingTab {
     private reindexPhase: 'idle' | 'confirm' | 'running' | 'paused' | 'resuming' = 'idle';
     private reindexDone = 0;
     private reindexTotal = 0;
+    private reindexChunks = 0;
     // Live-progress DOM refs, repointed on each display() so the runFullReindex
     // onProgress callback always paints the current node (robust to close/reopen).
     private progressFillEl: HTMLElement | null = null;
@@ -513,10 +534,13 @@ export class SeekSettingTab extends PluginSettingTab {
     }
 
     private startReindex(): void {
-        const md = this.app.vault.getMarkdownFiles().length;
-        const bases = this.s.indexBases ? this.app.vault.getFiles().filter(f => f.extension === 'base').length : 0;
+        const md = this.app.vault.getMarkdownFiles().filter(f => shouldIndexPath(this.app, this.s, f.path)).length;
+        const bases = this.s.indexBases
+            ? this.app.vault.getFiles().filter(f => f.extension === 'base' && shouldIndexPath(this.app, this.s, f.path)).length
+            : 0;
         this.reindexTotal = md + bases;
         this.reindexDone = 0;
+        this.reindexChunks = 0;
         this.pausing = false;
         this.reindexPhase = 'running';
         this.rerender();
@@ -524,8 +548,9 @@ export class SeekSettingTab extends PluginSettingTab {
         void this.plugin.runFullReindex({
             skipConfirm: true,
             onProgress: (msg) => {
-                const m = msg.match(/Indexed\s+([\d,]+)\s+files/i);
-                if (m) this.reindexDone = parseInt(m[1].replace(/,/g, ''), 10);
+                const parsed = parseReindexProgress(msg);
+                if (parsed.files !== undefined) this.reindexDone = parsed.files;
+                if (parsed.chunks !== undefined) this.reindexChunks = parsed.chunks;
                 this.paintProgress();
             },
         }).then(() => {
@@ -569,6 +594,7 @@ export class SeekSettingTab extends PluginSettingTab {
     private resumeReindex(): void {
         if (this.reindexPhase !== 'paused') return;
         this.resumeBaseline = this.reindexDone;
+        this.reindexChunks = 0;
         this.resumeProgressed = false;
         this.resumeSlow = false;
         this.reindexPhase = 'resuming';
@@ -584,8 +610,8 @@ export class SeekSettingTab extends PluginSettingTab {
         }, RESUME_LABEL_DELAY_MS);
 
         void this.plugin.resumeIndexing((msg) => {
-            const m = msg.match(/Indexed\s+([\d,]+)\s+files/i);
-            if (!m) return;
+            const parsed = parseReindexProgress(msg);
+            if (parsed.files === undefined) return;
             if (!this.resumeProgressed) {
                 // First embedding progress → drop "Resuming…", cancel the guard, and
                 // re-render as "Indexing…". Subsequent messages only repaint the bar.
@@ -594,8 +620,8 @@ export class SeekSettingTab extends PluginSettingTab {
                 this.clearResumeTimer();
                 this.rerender();
             }
-            const burstN = parseInt(m[1].replace(/,/g, ''), 10);
-            this.reindexDone = Math.min(this.reindexTotal, this.resumeBaseline + burstN);
+            this.reindexDone = Math.min(this.reindexTotal, this.resumeBaseline + parsed.files);
+            if (parsed.chunks !== undefined) this.reindexChunks = parsed.chunks;
             this.paintProgress();
         }).then(() => {
             this.clearResumeTimer();
@@ -615,12 +641,10 @@ export class SeekSettingTab extends PluginSettingTab {
     }
 
     private paintProgress(): void {
-        const pct = this.reindexTotal > 0
-            ? Math.min(100, Math.round((this.reindexDone / this.reindexTotal) * 100))
-            : 0;
+        const pct = reindexPercent(this.reindexDone, this.reindexTotal);
         if (this.progressFillEl) this.progressFillEl.style.width = `${pct}%`;
         if (this.progressLabelEl) {
-            this.progressLabelEl.setText(`${this.reindexDone.toLocaleString()} / ${this.reindexTotal.toLocaleString()} notes · ${pct}%`);
+            this.progressLabelEl.setText(formatReindexProgressLabel(this.reindexDone, this.reindexTotal, this.reindexChunks));
         }
         if (this.progressBackendEl) this.progressBackendEl.setText(backendLine(this.plugin.activeBackend, this.plugin.activeEngine));
     }

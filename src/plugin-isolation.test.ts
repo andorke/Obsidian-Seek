@@ -16,7 +16,7 @@ import {
     maybeDemoteOnCrash,
     isWebgpuDemoted,
 } from './platform';
-import { warmupFingerprintKey } from './embedder';
+import { warmupFingerprint, warmupFingerprintKey } from './embedder';
 import { iframeDomId } from './iframe-runner';
 import { reportPathsFor } from './logger';
 import { buildSearchDeepLink, SeekSearchModal } from './search-modal';
@@ -114,6 +114,12 @@ describe('co-installation isolation (seek-gemma vs upstream seek)', () => {
 
         expect(warmupFingerprintKey('seek')).toBe('seek:warmup-fingerprint:v1');
         expect(warmupFingerprintKey('seek-gemma')).toBe('seek-gemma:warmup-fingerprint:v1');
+
+        const fpDefault = warmupFingerprint(EMBEDDING_GEMMA_300M_Q4.repo, 'q4', EMBEDDING_GEMMA_300M_Q4.revision, 'full');
+        const fpNoGather = warmupFingerprint(EMBEDDING_GEMMA_300M_Q4.repo, 'q4', EMBEDDING_GEMMA_300M_Q4.revision, 'full', 'model_no_gather');
+        expect(fpDefault).toContain('modelFile=default');
+        expect(fpNoGather).toContain('modelFile=model_no_gather');
+        expect(fpDefault).not.toBe(fpNoGather);
     });
 
     it('Finding #4: iframe DOM id and report file paths are scoped by pluginId', () => {

@@ -724,6 +724,8 @@ export class SearchOrchestrator {
         let processedFiles = 0;   // files we STARTED (for the incremental burst budget + filesDeferred)
         let lastProgress = 0;
         let lastProgressAt = performance.now();
+        let lastHeartbeatAt = lastProgressAt;
+        let chunksEmbeddedProgress = 0;
         let tokenBudgetSplits = 0;
         let tokenBudgetOverBudget = 0;
         // Embed-failure quarantine accounting (issue #4): files committed WITH a
@@ -1081,13 +1083,25 @@ export class SearchOrchestrator {
                 if ((e as { code?: string } | null)?.code === 'DISPOSED') throw e;
                 await this.logger.appendError(`flushBucket:${bucket}${dispatchInfo(batch.map(p => p.input), bucket, batch.map(p => p.tokens))}`, e);
             }
+            const emitHeartbeatIfDue = () => {
+                if (!onProgress) return;
+                const now = performance.now();
+                if (now - lastHeartbeatAt >= PROGRESS_MAX_SILENCE_MS) {
+                    lastHeartbeatAt = now;
+                    onProgress(`Indexed ${filesCommitted} files · ${Math.max(totalChunks, chunksEmbeddedProgress)} chunks`);
+                }
+            };
             if (vectors) {
+                chunksEmbeddedProgress += batch.length;
                 for (let i = 0; i < batch.length; i++) await resolveChunk(batch[i], vectors[i]);
+                emitHeartbeatIfDue();
             } else {
                 for (const p of batch) {
                     try {
                         const v = await embedOneBatch([p.input], bucket, `b${bucket}-solo`, [p.tokens]);
+                        chunksEmbeddedProgress++;
                         await resolveChunk(p, v[0]);
+                        emitHeartbeatIfDue();
                     } catch (se) {
                         if ((se as { code?: string } | null)?.code === 'DISPOSED') throw se;
                         await this.logger.appendError(`soloChunk:${p.fs.file.path}${dispatchInfo([p.input], bucket, [p.tokens])}`, se);
@@ -1351,6 +1365,7 @@ export class SearchOrchestrator {
             if (filesCommitted > lastProgress && (filesCommitted - lastProgress >= PROGRESS_EVERY || progressOverdue)) {
                 lastProgress = filesCommitted;
                 lastProgressAt = performance.now();
+                lastHeartbeatAt = lastProgressAt;
                 // Make progressive fill visible: drop the caches so a search
                 // mid-reindex rebuilds against the files committed so far. Full
                 // reindex reads are intentionally progressive (no currentDelta

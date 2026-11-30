@@ -36,7 +36,7 @@ describe('activeModelSpec / resolveOverrideSpec', () => {
         expect(ACTIVE_MODEL_SPEC.outputMode).toBe('sentence_embedding');
         expect(ACTIVE_MODEL_SPEC.supportsWgsl).toBe(false);
         expect(ACTIVE_MODEL_SPEC.queryPrefix).toBe('task: search result | query: ');
-        expect(ACTIVE_MODEL_SPEC.webgpuModelFileName).toBe('model_no_gather');
+        expect(ACTIVE_MODEL_SPEC.webgpuModelFileName).toBeUndefined();
         expect(ACTIVE_MODEL_SPEC.approxSizeMB).toBe(215);
     });
 
@@ -170,16 +170,13 @@ describe('deleteModelCaches', () => {
 });
 
 describe('probeModelDownloaded', () => {
-    it('requires .onnx_data when spec declares external weights (both model_q4 and model_no_gather_q4)', async () => {
+    it('requires .onnx_data when spec declares external weights (model_q4)', async () => {
         const base = `https://huggingface.co/${EMBEDDING_GEMMA_300M_Q4.repo}/resolve/${EMBEDDING_GEMMA_300M_Q4.revision}`;
         const graphOnly = fakeCaches([`${base}/onnx/model_q4.onnx`, `${base}/tokenizer.json`]);
         expect((await probeModelDownloaded(graphOnly.cs, EMBEDDING_GEMMA_300M_Q4)).downloaded).toBe(false);
 
         const withWasmData = fakeCaches([`${base}/onnx/model_q4.onnx`, `${base}/onnx/model_q4.onnx_data`]);
         expect((await probeModelDownloaded(withWasmData.cs, EMBEDDING_GEMMA_300M_Q4)).downloaded).toBe(true);
-
-        const withNoGatherData = fakeCaches([`${base}/onnx/model_no_gather_q4.onnx`, `${base}/onnx/model_no_gather_q4.onnx_data`]);
-        expect((await probeModelDownloaded(withNoGatherData.cs, EMBEDDING_GEMMA_300M_Q4)).downloaded).toBe(true);
     });
 
     it('still checks .onnx for single-file models like ML97_GBQ4', async () => {

@@ -47,7 +47,15 @@ export function warmupFingerprintKey(pluginId = 'seek'): string {
 //   profile      — 'full' vs 'query' warm different grids (query-only-GPU
 //                  mode); a full-grid fingerprint must not let a query-profile
 //                  load skip warmup, or vice versa
-export function warmupFingerprint(modelId: string, dtype: Dtype, revision: string | null, profile: WarmupProfile = 'full'): string {
+//   modelFile    — distinguishes WebGPU model_file_name variants (e.g.
+//                  model_no_gather vs stock model_q4) on the same repo/revision
+export function warmupFingerprint(
+    modelId: string,
+    dtype: Dtype,
+    revision: string | null,
+    profile: WarmupProfile = 'full',
+    modelFileName: string | null = ACTIVE_MODEL_SPEC.webgpuModelFileName ?? null,
+): string {
     const parts = [
         modelId,
         revision ?? 'main',   // a revision bump fetches different bytes → must re-warm
@@ -57,9 +65,8 @@ export function warmupFingerprint(modelId: string, dtype: Dtype, revision: strin
         SEQ_BUCKETS.join(','),
         QUERY_SEQ_BUCKETS.join(','),   // query-path floors (8,16) are warmed too; grid change must re-warm
     ];
-    // Appended only for 'query' so the pre-existing 'full' fingerprint string is
-    // byte-identical — shipping this prototype doesn't force a re-warm.
     if (profile === 'query') parts.push('profile=query');
+    parts.push(`modelFile=${modelFileName ?? 'default'}`);
     return parts.join('|');
 }
 

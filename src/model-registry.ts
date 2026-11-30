@@ -76,6 +76,9 @@ export const ML97_GBQ4: ModelSpec = {
 };
 
 // EmbeddingGemma-300m ONNX q4 (768-d native sentence_embedding + asymmetric prompts).
+// Uses stock model_q4.onnx on both WebGPU and WASM: model_no_gather_q4.onnx
+// triggers an ORT WebGPU buffer destroy() TypeError and ~6-25x slowdown with
+// main-thread stalls, whereas model_q4.onnx runs WebGPU at ~11-23 ch/s cleanly.
 export const EMBEDDING_GEMMA_300M_Q4: ModelSpec = {
     key: 'onnx-community/embeddinggemma-300m-ONNX',
     repo: 'onnx-community/embeddinggemma-300m-ONNX',
@@ -87,15 +90,12 @@ export const EMBEDDING_GEMMA_300M_Q4: ModelSpec = {
         'special_tokens_map.json',
         'onnx/model_q4.onnx',
         'onnx/model_q4.onnx_data',
-        'onnx/model_no_gather_q4.onnx',
-        'onnx/model_no_gather_q4.onnx_data',
     ],
     dim: 768,
     dtype: 'q4',
     outputMode: 'sentence_embedding',
     supportsWgsl: false,
     queryPrefix: 'task: search result | query: ',
-    webgpuModelFileName: 'model_no_gather',
     approxSizeMB: 215,
 };
 
