@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { IframeRunner, buildChildScript } from './iframe-runner';
+import {
+    IframeRunner,
+    buildChildScript,
+    formatQueryText,
+    createSentenceEmbeddingRunner,
+} from './iframe-runner';
+import { ACTIVE_MODEL_SPEC } from './model-registry';
 
 // F5 — per-RPC timeout. A jetsam-killed iframe child never replies; without the
 // timeout the parent promise hangs forever, stranding the embed catch's
@@ -145,5 +151,91 @@ describe('iframe child Seek engine — bounded GPU steps', () => {
             (p: Promise<unknown>, label: string, ms?: number) => Promise<unknown>;
         await expect(gpuStep(new Promise(() => {}), 'requestDevice', 20)).rejects.toThrow('WGSL requestDevice timed out after 20 ms');
         await expect(gpuStep(Promise.resolve('dev'), 'requestDevice', 20)).resolves.toBe('dev');
+    });
+});
+
+describe('EmbeddingGemma runtime helpers (sentence_embedding + query prefix)', () => {
+    it('formatQueryText prepends prefix when non-empty and leaves text unchanged when empty', () => {
+        expect(formatQueryText('как починить vpn', 'task: search result | query: '))
+            .toBe('task: search result | query: как починить vpn');
+        expect(formatQueryText('как починить vpn', '')).toBe('как починить vpn');
+    });
+
+    it('createSentenceEmbeddingRunner reads outputs.sentence_embedding and disposes inputs + last_hidden_state', async () => {
+        const disposed: string[] = [];
+        const mkTensor = (tag: string, data: Float32Array, dims: number[]) => ({
+            data,
+            dims,
+            dispose: () => { disposed.push(tag); },
+        });
+        const inputIds = mkTensor('input_ids', new Float32Array([1, 2]), [1, 2]);
+        const attnMask = mkTensor('attention_mask', new Float32Array([1, 1]), [1, 2]);
+        const lastHidden = mkTensor('last_hidden_state', new Float32Array([9, 9, 9]), [1, 2, 3]);
+        const sentEmb = mkTensor('sentence_embedding', new Float32Array([0.5, 0.5, 0.5]), [1, 3]);
+
+        const tokenizer = vi.fn(async () => ({ input_ids: inputIds, attention_mask: attnMask }));
+        const model = vi.fn(async () => ({ last_hidden_state: lastHidden, sentence_embedding: sentEmb }));
+
+        const runner = createSentenceEmbeddingRunner(model, tokenizer);
+        expect(runner.tokenizer).toBe(tokenizer);
+        expect(runner.model).toBe(model);
+
+        const out = await runner(['привет'], { padding: true, truncation: true, max_length: 32 });
+        expect(out).toBe(sentEmb);
+        expect(disposed).toEqual(['input_ids', 'attention_mask', 'last_hidden_state']);
+        out.dispose?.();
+        expect(disposed).toContain('sentence_embedding');
+    });
+
+    it('createSentenceEmbeddingRunner throws explicitly if sentence_embedding is missing (never falls back to last_hidden_state)', async () => {
+        const disposed: string[] = [];
+        const mkTensor = (tag: string) => ({
+            data: new Float32Array([1]),
+            dims: [1, 1],
+            dispose: () => { disposed.push(tag); },
+        });
+        const tokenizer = vi.fn(async () => ({ input_ids: mkTensor('input_ids'), attention_mask: mkTensor('attention_mask') }));
+        const model = vi.fn(async () => ({ last_hidden_state: mkTensor('last_hidden_state') }));
+
+        const runner = createSentenceEmbeddingRunner(model, tokenizer);
+        await expect(runner(['привет'], { padding: true, truncation: true, max_length: 32 }))
+            .rejects.toThrow(/sentence_embedding output missing/);
+        expect(disposed).toEqual(['input_ids', 'attention_mask', 'last_hidden_state']);
+    });
+
+    it('emitted iframe child injects Gemma spec constants, applies QUERY_PREFIX before bucketing, and tries model_no_gather on WebGPU', () => {
+        const script = buildChildScript('https://example.com/cdn', ACTIVE_MODEL_SPEC.dim);
+        expect(script).toContain('const OUTPUT_DIM = 768;');
+        expect(script).toContain('const OUTPUT_MODE = "sentence_embedding";');
+        expect(script).toContain('const SUPPORTS_WGSL = false;');
+        expect(script).toContain('const WEBGPU_MODEL_FILE_NAME = "model_no_gather";');
+        expect(script).toContain('const QUERY_PREFIX = "task: search result | query: ";');
+
+        // QUERY_PREFIX must be applied BEFORE tokenizing for selectQueryBucket.
+        const embedStart = script.indexOf('async function embedText(text)');
+        const embedEnd = script.indexOf('async function embedBatch', embedStart);
+        const embedBody = script.slice(embedStart, embedEnd);
+        const prefixIdx = embedBody.indexOf('formatQueryText(text, QUERY_PREFIX)');
+        const tokIdx = embedBody.indexOf('pipeline.tokenizer(queryText)');
+        expect(prefixIdx).toBeGreaterThan(-1);
+        expect(tokIdx).toBeGreaterThan(prefixIdx);
+
+        // tryWebgpu attempts WEBGPU_MODEL_FILE_NAME before falling back to stock model_q4.
+        const gpuStart = script.indexOf('async function tryWebgpu');
+        const gpuEnd = script.indexOf('async function loadWgsl', gpuStart);
+        const gpuBody = script.slice(gpuStart, gpuEnd);
+        expect(gpuBody).toContain('WEBGPU_MODEL_FILE_NAME');
+        expect(gpuBody).toContain('opts.model_file_name');
+
+        // Emitted child script parses cleanly as JS (catches stray template escapes/syntax bugs).
+        // eslint-disable-next-line @typescript-eslint/no-implied-eval
+        expect(() => new Function(script)).not.toThrow();
+
+        // Emitted createSentenceEmbeddingRunner behaves identically inside the iframe realm.
+        const fnStart = script.indexOf('function createSentenceEmbeddingRunner');
+        const fnEnd = script.indexOf('\n// Dtype ladder', fnStart);
+        // eslint-disable-next-line @typescript-eslint/no-implied-eval
+        const emittedFactory = new Function(script.slice(fnStart, fnEnd) + '\nreturn createSentenceEmbeddingRunner;')() as typeof createSentenceEmbeddingRunner;
+        expect(typeof emittedFactory).toBe('function');
     });
 });

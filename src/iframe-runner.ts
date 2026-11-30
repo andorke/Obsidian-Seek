@@ -489,7 +489,69 @@ export class IframeRunner {
 declare const __WGSL_ENGINE_SRC__: string | undefined;
 const WGSL_ENGINE_SRC = typeof __WGSL_ENGINE_SRC__ === 'string' ? __WGSL_ENGINE_SRC__ : '';
 
-export function buildChildScript(cdnUrl: string, outputDim: number): string {
+export interface EmbedTensorLike {
+    data: Float32Array;
+    dims: number[];
+    dispose?: () => void;
+}
+
+export interface SentenceEmbeddingRunner {
+    (texts: string | string[], opts?: { padding?: boolean | 'max_length'; truncation?: boolean; max_length?: number }): Promise<EmbedTensorLike>;
+    tokenizer: unknown;
+    model: unknown;
+}
+
+export function formatQueryText(text: string, prefix: string): string {
+    return prefix ? prefix + text : text;
+}
+
+export function createSentenceEmbeddingRunner(
+    model: (inputs: Record<string, EmbedTensorLike>) => Promise<Record<string, EmbedTensorLike>>,
+    tokenizer: (texts: string | string[], opts: Record<string, unknown>) => Record<string, EmbedTensorLike> | Promise<Record<string, EmbedTensorLike>>,
+): SentenceEmbeddingRunner {
+    const runner = async (
+        texts: string | string[],
+        opts: { padding?: boolean | 'max_length'; truncation?: boolean; max_length?: number } = {},
+    ): Promise<EmbedTensorLike> => {
+        const inputs = await tokenizer(texts, {
+            padding: opts.padding ?? true,
+            truncation: opts.truncation ?? true,
+            ...(opts.max_length != null ? { max_length: opts.max_length } : {}),
+        });
+        let outputs: Record<string, EmbedTensorLike>;
+        try {
+            outputs = await model(inputs);
+        } finally {
+            if (inputs && typeof inputs === 'object') {
+                for (const v of Object.values(inputs)) {
+                    if (v && typeof v.dispose === 'function') v.dispose();
+                }
+            }
+        }
+        const emb = outputs && outputs.sentence_embedding;
+        if (!emb) {
+            if (outputs && typeof outputs === 'object') {
+                for (const v of Object.values(outputs)) {
+                    if (v && typeof v.dispose === 'function') v.dispose();
+                }
+            }
+            throw new Error('sentence_embedding output missing from model — refusing to fall back to last_hidden_state');
+        }
+        for (const [k, v] of Object.entries(outputs)) {
+            if (k !== 'sentence_embedding' && v && typeof v.dispose === 'function') v.dispose();
+        }
+        return emb;
+    };
+    runner.tokenizer = tokenizer;
+    runner.model = model;
+    return runner;
+}
+
+export function buildChildScript(
+    cdnUrl: string,
+    outputDim: number,
+    modelSpec: Pick<typeof ACTIVE_MODEL_SPEC, 'outputMode' | 'queryPrefix' | 'webgpuModelFileName' | 'supportsWgsl'> = ACTIVE_MODEL_SPEC,
+): string {
     // Script body runs INSIDE the iframe. It imports transformers.js from CDN,
     // owns pipeline state, and responds to postMessage RPCs from the parent.
     // The ${...} substitutions below pin the warmup grid AND the output dimension
@@ -611,6 +673,56 @@ if (navigator.gpu && typeof GPUAdapter !== 'undefined') {
 // to it. The embed guards below fail loud if the model's real width < OUTPUT_DIM
 // (sliceAndRenormalize would otherwise silently emit a too-short vector).
 const OUTPUT_DIM = ${JSON.stringify(outputDim)};
+const OUTPUT_MODE = ${JSON.stringify(modelSpec.outputMode)};
+const QUERY_PREFIX = ${JSON.stringify(modelSpec.queryPrefix)};
+const WEBGPU_MODEL_FILE_NAME = ${JSON.stringify(modelSpec.webgpuModelFileName ?? null)};
+const SUPPORTS_WGSL = ${JSON.stringify(modelSpec.supportsWgsl)};
+
+function formatQueryText(text, prefix) {
+    return prefix ? prefix + text : text;
+}
+
+function runEmbedOpts(padding, bucket) {
+    if (OUTPUT_MODE === 'sentence_embedding') {
+        return { padding, truncation: true, max_length: bucket };
+    }
+    return { pooling: 'cls', normalize: true, padding, truncation: true, max_length: bucket };
+}
+
+function createSentenceEmbeddingRunner(model, tokenizer) {
+    const runner = async function (texts, opts) {
+        const o = opts || {};
+        const tokOpts = { padding: o.padding !== undefined ? o.padding : true, truncation: o.truncation !== undefined ? o.truncation : true };
+        if (o.max_length != null) tokOpts.max_length = o.max_length;
+        const inputs = await tokenizer(texts, tokOpts);
+        let outputs;
+        try {
+            outputs = await model(inputs);
+        } finally {
+            if (inputs && typeof inputs === 'object') {
+                for (const v of Object.values(inputs)) {
+                    if (v && typeof v.dispose === 'function') v.dispose();
+                }
+            }
+        }
+        const emb = outputs && outputs.sentence_embedding;
+        if (!emb) {
+            if (outputs && typeof outputs === 'object') {
+                for (const v of Object.values(outputs)) {
+                    if (v && typeof v.dispose === 'function') v.dispose();
+                }
+            }
+            throw new Error('sentence_embedding output missing from model — refusing to fall back to last_hidden_state');
+        }
+        for (const [k, v] of Object.entries(outputs)) {
+            if (k !== 'sentence_embedding' && v && typeof v.dispose === 'function') v.dispose();
+        }
+        return emb;
+    };
+    runner.tokenizer = tokenizer;
+    runner.model = model;
+    return runner;
+}
 
 // Dtype ladder for WebGPU. tryWebgpu walks this in order and accepts the
 // first dtype whose shaders compile.
@@ -693,7 +805,7 @@ let importGen = 0;
 async function freshTransformers(modelId) {
     importGen++;
     const mod = await import(CDN_URL + (importGen > 1 ? '#seek-gen-' + importGen : ''));
-    const { pipeline: createPipeline, env, AutoTokenizer } = mod;
+    const { pipeline: createPipeline, env, AutoTokenizer, AutoModel } = mod;
     // Phase-5 local-model override: a model id with a URL scheme
     // (app://local/..., capacitor://..., http(s)://) that isn't the HF
     // hub means load LOCAL weights. transformers.js then path-joins the
@@ -703,7 +815,20 @@ async function freshTransformers(modelId) {
     env.allowLocalModels = isLocalBase;
     env.allowRemoteModels = !isLocalBase;
     env.useBrowserCache = !isLocalBase;
-    return { createPipeline, env, AutoTokenizer };
+    return { createPipeline, env, AutoTokenizer, AutoModel };
+}
+
+async function createModelRunner(tx, modelId, opts) {
+    if (OUTPUT_MODE === 'sentence_embedding') {
+        if (!tx.AutoModel || !tx.AutoTokenizer) {
+            throw new Error('transformers.js export missing AutoModel/AutoTokenizer — API changed?');
+        }
+        const tokOpts = opts.revision ? { revision: opts.revision } : {};
+        const tokenizer = await tx.AutoTokenizer.from_pretrained(modelId, tokOpts);
+        const model = await tx.AutoModel.from_pretrained(modelId, opts);
+        return createSentenceEmbeddingRunner(model, tokenizer);
+    }
+    return await tx.createPipeline('feature-extraction', modelId, opts);
 }
 
 // Tokenizer-only load (no ONNX session) for the sidecar hydrate. Reuses
@@ -775,48 +900,26 @@ async function tryWebgpu(modelId, preferredDtype, revision) {
     const order = [preferredDtype, ...WEBGPU_DTYPE_LADDER.filter(d => d !== preferredDtype)];
     const errors = [];
     for (const d of order) {
-        // granite-r2's 50k vocab has no 256k-Gather hotspot, so the Gemma-era
-        // model_no_gather_q4 variant doesn't exist (and isn't needed). Load the
-        // stock onnx-community file per dtype: model_q4.onnx / model.onnx (fp32).
-        try {
-            const { createPipeline, env } = await freshTransformers(modelId);
-            const glue = overrideWebkitGlueForWebgpu(env);
+        const fileNames = (d === 'q4' && WEBGPU_MODEL_FILE_NAME) ? [WEBGPU_MODEL_FILE_NAME, null] : [null];
+        for (const fileName of fileNames) {
             try {
-                // storageBufferCacheMode (2026-06-14, proven reachable via
-                // experiments/lazyrelease-probe.html — ORT TraceSessionOptions
-                // shows ep.webgpuExecutionProvider.storageBufferCacheMode set to
-                // lazyRelease landing in the EP config_options, contradicting
-                // the "extra is unreachable" prediction in Seek Mobile WebGPU
-                // Investigation). ORT-Web's default bucket mode is the
-                // cumulative-growth root cause of the iPhone steady-state kill:
-                // a bucketed storage-buffer freelist that retains every distinct
-                // size ever requested, with no global cap and no trim trigger.
-                // lazyRelease frees storage buffers at onRunEnd, capping the
-                // pool near working-set WITHOUT an iframe recycle. Gated to
-                // (NOTE: this whole function body is inside the iframe srcdoc
-                // template literal — no backticks permitted in comments here.)
-                // WebKit: desktop/Electron keep bucket (memory is ample,
-                // re-alloc-per-run would only cost throughput); the
-                // memory-constrained iOS/iPadOS path opts into the release cost.
-                // REVERT: delete the session_options branch. On-device efficacy
-                // (does the iPhone now finish a reindex) is the real test, still
-                // pending — reachability was the blocker, and it's cleared.
-                const opts = isWebKit()
-                    ? { device: 'webgpu', dtype: d, session_options: { extra: { 'ep.webgpuExecutionProvider.storageBufferCacheMode': 'lazyRelease' } } }
-                    : { device: 'webgpu', dtype: d };
-                if (revision) opts.revision = revision;   // F10: pin the model commit
-                const p = await createPipeline('feature-extraction', modelId, opts);
-                // glue is non-null only when the WebKit override rewrote the
-                // Safari plain pin (jspi/asyncify) — i.e. exactly the iOS path
-                // under investigation. Surfacing it on SUCCESS closes the "we
-                // never log which glue actually ran" gap (it was only ever
-                // recorded on failure, inside the error string).
-                return { pipeline: p, dtype: d, errors, glue };
+                const tx = await freshTransformers(modelId);
+                const glue = overrideWebkitGlueForWebgpu(tx.env);
+                try {
+                    const opts = isWebKit()
+                        ? { device: 'webgpu', dtype: d, session_options: { extra: { 'ep.webgpuExecutionProvider.storageBufferCacheMode': 'lazyRelease' } } }
+                        : { device: 'webgpu', dtype: d };
+                    if (revision) opts.revision = revision;   // F10: pin the model commit
+                    if (fileName) opts.model_file_name = fileName;
+                    const p = await createModelRunner(tx, modelId, opts);
+                    return { pipeline: p, dtype: d, errors, glue };
+                } catch (e) {
+                    const tag = d + (fileName ? '/' + fileName : '') + (glue ? ' (glue:' + glue + ')' : '');
+                    errors.push(tag + ': ' + String(e));
+                }
             } catch (e) {
-                errors.push(d + (glue ? ' (glue:' + glue + ')' : '') + ': ' + String(e));
+                errors.push(d + ': import failed: ' + String(e));
             }
-        } catch (e) {
-            errors.push(d + ': import failed: ' + String(e));
         }
     }
     throw new Error('all WebGPU dtypes failed: ' + errors.join(' | '));
@@ -959,20 +1062,24 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
     // ORT's own WebGPU path is unsafe (iPhone jetsam, ORT #26827).
     if (requestedDevice === 'wgsl' || requestedDevice === 'wgsl-wasm') {
         const fallback = requestedDevice === 'wgsl-wasm' ? 'wasm' : 'auto';
-        try {
-            pipeline = await loadWgsl(modelId, revision, requestedDtype);
-            return {
-                device: 'webgpu', dtype: requestedDtype, engine: 'wgsl',
-                coldStartMs: performance.now() - t0,
-                warmupMs: null, warmupSkipped: false,   // nothing to warm: no per-shape compile
-                webgpuAttempted: true, webgpuError: null,
-                glue: null,
-                proxy: false, proxyAttempted: false, proxyError: null,
-            };
-        } catch (e) {
-            // Fall back to ORT; the cause rides the LoadResult.
-            lastWgslError = String(e);
+        if (!SUPPORTS_WGSL) {
             requestedDevice = fallback;
+        } else {
+            try {
+                pipeline = await loadWgsl(modelId, revision, requestedDtype);
+                return {
+                    device: 'webgpu', dtype: requestedDtype, engine: 'wgsl',
+                    coldStartMs: performance.now() - t0,
+                    warmupMs: null, warmupSkipped: false,   // nothing to warm: no per-shape compile
+                    webgpuAttempted: true, webgpuError: null,
+                    glue: null,
+                    proxy: false, proxyAttempted: false, proxyError: null,
+                };
+            } catch (e) {
+                // Fall back to ORT; the cause rides the LoadResult.
+                lastWgslError = String(e);
+                requestedDevice = fallback;
+            }
         }
     }
 
@@ -1015,17 +1122,11 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
                         // warmup dispatch already implies.
                         let warmupMs = null;
                         if (!skipWarmup && warmupProfile === 'query') {
-                            // Query-only-GPU profile: batch 1 on the query ladder
-                            // only. Indexing batches never reach this session
-                            // (the parent swaps to wasm first), so the full grid
-                            // would be compile time + pool growth for nothing.
                             const warmupStart = performance.now();
                             for (const bucket of QUERY_SEQ_BUCKETS) {
                                 try {
-                                    await pipeline(['warmup'], {
-                                        pooling: 'cls', normalize: true,
-                                        padding: 'max_length', truncation: true, max_length: bucket,
-                                    });
+                                    const wOut = await pipeline(['warmup'], runEmbedOpts('max_length', bucket));
+                                    if (wOut && typeof wOut.dispose === 'function') wOut.dispose();
                                 } catch (_) { /* non-fatal — live call compiles on first use */ }
                             }
                             warmupMs = performance.now() - warmupStart;
@@ -1035,23 +1136,16 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
                                 const batch = Array(n).fill('warmup');
                                 for (const bucket of SEQ_BUCKETS) {
                                     try {
-                                        await pipeline(batch, {
-                                            pooling: 'cls', normalize: true,
-                                            padding: 'max_length', truncation: true, max_length: bucket,
-                                        });
+                                        const wOut = await pipeline(batch, runEmbedOpts('max_length', bucket));
+                                        if (wOut && typeof wOut.dispose === 'function') wOut.dispose();
                                     } catch (_) { /* non-fatal — live call compiles on first use */ }
                                 }
                             }
-                            // Query path is batch=1 on QUERY_SEQ_BUCKETS; the loop
-                            // above already warmed every (1 × SEQ_BUCKETS) shape, so
-                            // only the query-only floors (8, 16) need compiling here.
                             for (const bucket of QUERY_SEQ_BUCKETS) {
                                 if (SEQ_BUCKETS.includes(bucket)) continue;
                                 try {
-                                    await pipeline(['warmup'], {
-                                        pooling: 'cls', normalize: true,
-                                        padding: 'max_length', truncation: true, max_length: bucket,
-                                    });
+                                    const wOut = await pipeline(['warmup'], runEmbedOpts('max_length', bucket));
+                                    if (wOut && typeof wOut.dispose === 'function') wOut.dispose();
                                 } catch (_) { /* non-fatal — live call compiles on first use */ }
                             }
                             warmupMs = performance.now() - warmupStart;
@@ -1123,10 +1217,11 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
     if (typeof Worker === 'function') {
         proxyAttempted = true;
         try {
-            const { createPipeline, env } = await freshTransformers(modelId);
+            const tx = await freshTransformers(modelId);
+            const env = tx.env;
             wasmGlue = overrideGlueForWasm(env);
             env.backends.onnx.wasm.proxy = true;
-            pipeline = await createPipeline('feature-extraction', modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
+            pipeline = await createModelRunner(tx, modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
             return {
                 device: 'wasm', dtype: requestedDtype,
                 coldStartMs: performance.now() - t0,
@@ -1147,17 +1242,19 @@ async function loadModel(modelId, requestedDevice, requestedDtype, skipWarmup, r
     // + multithread explicitly disabled (the conservative path the runtime
     // would have picked if detection had worked).
     try {
-        const { createPipeline, env } = await freshTransformers(modelId);
+        const tx = await freshTransformers(modelId);
+        const env = tx.env;
         wasmGlue = overrideGlueForWasm(env);
-        pipeline = await createPipeline('feature-extraction', modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
+        pipeline = await createModelRunner(tx, modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
     } catch (e) {
         if (!String(e).includes('no available backend')) throw wasmFail(e);
         try {
-            const { createPipeline, env } = await freshTransformers(modelId);
+            const tx = await freshTransformers(modelId);
+            const env = tx.env;
             wasmGlue = overrideGlueForWasm(env);
             env.backends.onnx.wasm.simd = false;
             env.backends.onnx.wasm.numThreads = 1;
-            pipeline = await createPipeline('feature-extraction', modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
+            pipeline = await createModelRunner(tx, modelId, { device: 'wasm', dtype: requestedDtype, ...(revision ? { revision } : {}) });
         } catch (e2) {
             throw wasmFail(e2);
         }
@@ -1182,27 +1279,23 @@ async function embedText(text) {
     if (!pipeline) throw new Error('Model not loaded');
     const t0 = performance.now();
     // QUERY path (single-embed is query-only; indexing uses embedBatch below).
-    // Tokenize the cleaned query and bucket off its EXACT token length on the
-    // small-floor, top-trimmed query ladder (QUERY_SEQ_BUCKETS). Because the
-    // bucket is ≥ the real token count, max_length never truncates — the whole
-    // query is always embedded. Double-tokenization (here + inside pipeline) is
-    // ~µs on a handful of tokens, negligible vs the ~20 ms forward. Fallback to
-    // the char estimate only if the tokenizer accessor ever changes shape.
+    // Apply asymmetric query prefix BEFORE tokenization so selectQueryBucket
+    // always includes the prefix tokens and never truncates the tail.
+    const queryText = formatQueryText(text, QUERY_PREFIX);
     let bucket;
     try {
-        const dims = (await pipeline.tokenizer(text)).input_ids.dims;
+        const enc = await pipeline.tokenizer(queryText);
+        const dims = enc.input_ids.dims;
         bucket = selectQueryBucket(dims[dims.length - 1]);
+        if (enc.input_ids && typeof enc.input_ids.dispose === 'function') enc.input_ids.dispose();
+        if (enc.attention_mask && typeof enc.attention_mask.dispose === 'function') enc.attention_mask.dispose();
     } catch (_) {
-        bucket = selectQueryBucket(Math.ceil(text.length / 4.5));
+        bucket = selectQueryBucket(Math.ceil(queryText.length / 4.5));
     }
     // wasm: padding:true on a single text = zero padding (exact length); the
     // bucket survives only as the truncation safety cap. webgpu: pad to the
     // warmed bucket shape as always.
-    const output = await pipeline(text, {
-        pooling: 'cls', normalize: true,
-        padding: currentDevice === 'wasm' ? true : 'max_length',
-        truncation: true, max_length: bucket,
-    });
+    const output = await pipeline(queryText, runEmbedOpts(currentDevice === 'wasm' ? true : 'max_length', bucket));
     // Fail loud on a model/dim misconfig: if the model's real output width is
     // SMALLER than OUTPUT_DIM, sliceAndRenormalize returns the short vector
     // unchanged (vec.length <= targetDim), which would silently corrupt the index.
@@ -1236,11 +1329,7 @@ async function embedBatch(texts, explicitBucket) {
     // spread is bounded by it, and every pad column saved is CPU work saved.
     // webgpu: 'max_length' (= the bucket) is load-bearing — Dawn's shader
     // cache and the SafeInt discipline are keyed to the warmed shape set.
-    const output = await pipeline(texts, {
-        pooling: 'cls', normalize: true,
-        padding: currentDevice === 'wasm' ? true : 'max_length',
-        truncation: true, max_length: bucket,
-    });
+    const output = await pipeline(texts, runEmbedOpts(currentDevice === 'wasm' ? true : 'max_length', bucket));
     const dims = output.dims;
     const dim = dims[dims.length - 1];
     // Fail loud on a model/dim misconfig (see embedText): a model narrower than
@@ -1315,10 +1404,7 @@ async function profileRuntime(batchSizes, seqBuckets, reps) {
     for (const bs of batchSizes) {
         for (const bucket of seqBuckets) {
             const texts = Array(bs).fill(makeProfileText(bucket));
-            const opts = {
-                pooling: 'cls', normalize: true,
-                padding: 'max_length', truncation: true, max_length: bucket,
-            };
+            const opts = runEmbedOpts('max_length', bucket);
             const tokOpts = { padding: 'max_length', truncation: true, max_length: bucket };
             // Warm THIS exact (bs,bucket) shape once. load() already warms the
             // matrix, but a profile cell the warmup list missed would otherwise
@@ -1335,8 +1421,8 @@ async function profileRuntime(batchSizes, seqBuckets, reps) {
                 // tensor, touching .data is what actually pays the readback —
                 // the sync stall the "per-inference serialization" hypothesis
                 // points at. Measured separately from forward on purpose.
-                const lhs = out.last_hidden_state || out.logits
-                    || out.token_embeddings || out.sentence_embedding;
+                const lhs = out.sentence_embedding || out.last_hidden_state
+                    || out.logits || out.token_embeddings;
                 const len = lhs && lhs.data ? lhs.data.length : 0;
                 const d = performance.now();
                 void len;
