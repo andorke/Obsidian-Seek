@@ -280,6 +280,11 @@ export class OpenGate {
     }
 }
 
+export function buildSearchDeepLink(pluginId: string, vaultName: string, query: string): string {
+    const scheme = pluginId || 'seek';
+    return `obsidian://${scheme}?vault=${encodeURIComponent(vaultName)}&query=${encodeURIComponent(query)}`;
+}
+
 export class SeekSearchModal extends Modal {
     private orchestrator: SearchOrchestrator;
     private logger: SeekLogger;
@@ -417,6 +422,8 @@ export class SeekSearchModal extends Modal {
         // companion, which subscribes via the plugin's workspace.trigger relay.
         private onSearchEvent?: (entry: SearchEntry, shown: ScoredChunk[]) => void,
         private onResultOpen?: (info: ResultOpenInfo) => void,
+        private pluginId = 'seek',
+        private pluginName = 'Seek',
     ) {
         super(app);
         this.orchestrator = orchestrator;
@@ -689,11 +696,11 @@ export class SeekSearchModal extends Modal {
     // main.ts receives it decoded). No query yet → nudge instead of a dead link.
     private async copySearchLink(): Promise<void> {
         const query = this.lastQuery.trim();
-        if (!query) { new Notice('Seek: type a search first'); return; }
-        const url = `obsidian://seek?vault=${encodeURIComponent(this.app.vault.getName())}&query=${encodeURIComponent(query)}`;
+        if (!query) { new Notice(`${this.pluginName}: type a search first`); return; }
+        const url = buildSearchDeepLink(this.pluginId, this.app.vault.getName(), query);
         try {
             await navigator.clipboard.writeText(url);
-            new Notice('Seek: search link copied');
+            new Notice(`${this.pluginName}: search link copied`);
         } catch {
             // Clipboard can reject (no user gesture / locked clipboard). Surface
             // the URL so the action never silently no-ops — copy it by hand.
@@ -902,12 +909,12 @@ export class SeekSearchModal extends Modal {
         this.resultsEl.removeClass('is-loading');
         const box = this.resultsEl.createDiv({ cls: 'seek-empty seek-noindex' });
         box.createDiv({ cls: 'seek-noindex-title', text: 'Your vault isn’t indexed yet' });
-        box.createDiv({ cls: 'seek-empty-sub', text: 'Seek needs to build a search index before it can find anything.' });
-        box.createEl('button', { cls: 'seek-noindex-btn mod-cta', text: 'Open Seek settings to index' })
+        box.createDiv({ cls: 'seek-empty-sub', text: `${this.pluginName} needs to build a search index before it can find anything.` });
+        box.createEl('button', { cls: 'seek-noindex-btn mod-cta', text: `Open ${this.pluginName} settings to index` })
             .addEventListener('click', () => this.openSeekSettings());
     }
 
-    // Open Obsidian's settings straight to the Seek tab. `app.setting` isn't in the
+    // Open Obsidian's settings straight to this plugin's tab. `app.setting` isn't in the
     // public typings but is a stable runtime API (same access pattern as the
     // metadataCache.getTags() call in collectVaultTags). Close the modal first so the
     // two overlays don't stack.
@@ -917,7 +924,7 @@ export class SeekSearchModal extends Modal {
             setting?: { open(): void; openTabById(id: string): void };
         }).setting;
         setting?.open();
-        setting?.openTabById('seek');
+        setting?.openTabById(this.pluginId);
     }
 
     // Paint (or clear) the version-stale banner from the live thunk. Empties the slot

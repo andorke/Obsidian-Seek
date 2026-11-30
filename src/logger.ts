@@ -55,11 +55,10 @@ function logDirFor(pluginId: string): string { return `.obsidian/plugins/${plugi
 // "Generate logging report" command can open it (getAbstractFileByPath only
 // resolves files outside the config folder). Safe under iCloud because it's never
 // appended to from two devices at once.
-const REPORT_PATH = 'seek-report.md';
-// The full structured diagnostic, written alongside the .md summary on each report
-// generation. One JSON object (a metadata header + a flat, type-tagged `entries`
-// array) — the parse target for jq / pandas; the .md is just a human glance over it.
-const REPORT_JSON_PATH = 'seek-report.json';
+export function reportPathsFor(pluginId = 'seek'): { md: string; json: string } {
+    const id = pluginId || 'seek';
+    return { md: `${id}-report.md`, json: `${id}-report.json` };
+}
 // Per-type recency caps for the generated report (NOT the raw NDJSON, which keeps
 // everything and is bounded separately by rotateIfOversize). The report is a recent-
 // activity snapshot kept small enough to email + parse fast; high-volume types keep
@@ -722,7 +721,8 @@ export class SeekLogger {
         lines.push(d.redacted
             ? '\n> [!info] Redacted report — note paths, titles, and query text were replaced by salted tokens (`note-3f9a21c4.md`). Identical tokens mean the identical note, so the diagnostics still read. Please still skim before sharing.'
             : '\n> [!warning] Review before sharing — this report includes your recent search queries and matching note paths (but **not** note contents). Turn on **Redact report** in Seek settings to replace them with anonymous tokens.');
-        lines.push(`\n**Full data:** \`${REPORT_JSON_PATH}\` — parse that for analysis; this \`.md\` is a human summary.`);
+        const { json: reportJsonPath } = reportPathsFor(this.pluginId);
+        lines.push(`\n**Full data:** \`${reportJsonPath}\` — parse that for analysis; this \`.md\` is a human summary.`);
         lines.push('\n## At a Glance');
         lines.push(`- This device: \`${d.thisDevice}\` · session \`${d.thisSession}\``);
         lines.push(`- Events: ${d.includedCount} in report${d.includedCount < d.entryCount ? ` of ${d.entryCount} total (older high-volume entries capped — see \`caps\` in the JSON)` : ''} · ${d.firstTimestamp} → ${d.lastTimestamp}`);
@@ -843,9 +843,10 @@ export class SeekLogger {
     async writeReport(redact = false): Promise<string> {
         const adapter = this.app.vault.adapter;
         const data = await this.buildReportData(redact);
-        await adapter.write(REPORT_JSON_PATH, JSON.stringify(data, null, 2));
-        await adapter.write(REPORT_PATH, this.summarize(data));
-        return REPORT_PATH;
+        const { md, json } = reportPathsFor(this.pluginId);
+        await adapter.write(json, JSON.stringify(data, null, 2));
+        await adapter.write(md, this.summarize(data));
+        return md;
     }
 }
 

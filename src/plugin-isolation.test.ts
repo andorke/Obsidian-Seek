@@ -1,0 +1,131 @@
+// Regression tests for co-installation & plugin-id isolation (seek-gemma vs upstream seek).
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { App } from 'obsidian';
+import {
+    EMBEDDING_GEMMA_300M_Q4,
+    ML97_GBQ4,
+    MODEL_REGISTRY,
+    evictStaleModelCaches,
+    shouldEvictCacheUrl,
+} from './model-registry';
+import {
+    setPlatformStorageScope,
+    setBackendOverride,
+    getBackendOverride,
+    recordActiveBackend,
+    maybeDemoteOnCrash,
+    isWebgpuDemoted,
+} from './platform';
+import { warmupFingerprintKey } from './embedder';
+import { iframeDomId } from './iframe-runner';
+import { reportPathsFor } from './logger';
+import { buildSearchDeepLink, SeekSearchModal } from './search-modal';
+import { sidecarVisibleDirLabel } from './settings-tab';
+import { Platform } from 'obsidian';
+
+function installLocalStorage() {
+    const store: Record<string, string> = {};
+    vi.stubGlobal('localStorage', {
+        getItem: (k: string) => (k in store ? store[k] : null),
+        setItem: (k: string, v: string) => { store[k] = String(v); },
+        removeItem: (k: string) => { delete store[k]; },
+        clear: () => { for (const k of Object.keys(store)) delete store[k]; },
+    });
+    return store;
+}
+
+describe('co-installation isolation (seek-gemma vs upstream seek)', () => {
+    let store: Record<string, string>;
+
+    beforeEach(() => {
+        store = installLocalStorage();
+        setPlatformStorageScope('seek');
+    });
+
+    afterEach(() => {
+        setPlatformStorageScope('seek');
+    });
+
+    it('Finding #1: SeekSearchModal opens settings tab for its own pluginId (not hardcoded seek) and builds scoped deep links', () => {
+        const openedTabs: string[] = [];
+        const app = new App() as unknown as Record<string, unknown>;
+        app.setting = { open: vi.fn(), openTabById: (id: string) => openedTabs.push(id) };
+
+        const modal = new SeekSearchModal(
+            app as unknown as App,
+            {} as never,
+            {} as never,
+            { ready: true, promise: Promise.resolve() },
+            {} as never,
+            undefined, undefined, undefined, '', null, undefined, undefined,
+            'seek-gemma',
+            'Seek Gemma',
+        );
+        (modal as unknown as { openSeekSettings(): void }).openSeekSettings();
+        expect(openedTabs).toEqual(['seek-gemma']);
+
+        expect(buildSearchDeepLink('seek-gemma', 'astorage', 'привет #тег'))
+            .toBe('obsidian://seek-gemma?vault=astorage&query=%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82%20%23%D1%82%D0%B5%D0%B3');
+    });
+
+    it('Finding #2: evictStaleModelCaches preserves all registered sibling repos (Granite + Gemma) while deleting unknown repos', async () => {
+        const keepRepos = Object.values(MODEL_REGISTRY).map(m => m.repo);
+        const gemmaUrl = `https://huggingface.co/${EMBEDDING_GEMMA_300M_Q4.repo}/resolve/main/onnx/model_q4.onnx_data`;
+        const graniteUrl = `https://huggingface.co/${ML97_GBQ4.repo}/resolve/main/onnx/model_q4.onnx`;
+        const staleUrl = 'https://huggingface.co/acme/old-embedder/resolve/main/onnx/model.onnx';
+        expect(shouldEvictCacheUrl(gemmaUrl, keepRepos)).toBe(false);
+        expect(shouldEvictCacheUrl(graniteUrl, keepRepos)).toBe(false);
+        expect(shouldEvictCacheUrl(staleUrl, keepRepos)).toBe(true);
+
+        let reqs = [gemmaUrl, graniteUrl, staleUrl].map(url => ({ url }));
+        const cs = {
+            has: async () => true,
+            open: async () => ({
+                keys: async () => reqs.slice(),
+                delete: async (r: { url: string }) => {
+                    const before = reqs.length;
+                    reqs = reqs.filter(x => x.url !== r.url);
+                    return reqs.length < before;
+                },
+            }),
+        } as unknown as CacheStorage;
+
+        const res = await evictStaleModelCaches(cs, keepRepos);
+        expect(res).toEqual({ seen: 3, deleted: 1 });
+        expect(reqs.map(r => r.url)).toEqual([gemmaUrl, graniteUrl]);
+    });
+
+    it('Finding #3: localStorage backend keys and warmup fingerprint key are isolated by pluginId', () => {
+        Platform.isMobile = true;
+        setPlatformStorageScope('seek-gemma');
+        setBackendOverride('wasm');
+        recordActiveBackend('webgpu');
+        maybeDemoteOnCrash('crash-while-indexing-foreground');
+        expect(getBackendOverride()).toBe('wasm');
+        expect(isWebgpuDemoted()).toBe(true);
+        expect(store['seek-gemma-backend-override']).toBe('wasm');
+        expect(store['seek-gemma-webgpu-demoted']).toBe('1');
+        expect(store['seek-backend-override']).toBeUndefined();
+        expect(store['seek-webgpu-demoted']).toBeUndefined();
+
+        setPlatformStorageScope('seek');
+        expect(getBackendOverride()).toBe('auto');
+        expect(isWebgpuDemoted()).toBe(false);
+
+        expect(warmupFingerprintKey('seek')).toBe('seek:warmup-fingerprint:v1');
+        expect(warmupFingerprintKey('seek-gemma')).toBe('seek-gemma:warmup-fingerprint:v1');
+    });
+
+    it('Finding #4: iframe DOM id and report file paths are scoped by pluginId', () => {
+        expect(iframeDomId('seek')).toBe('seek-runtime-iframe');
+        expect(iframeDomId('seek-gemma')).toBe('seek-gemma-runtime-iframe');
+
+        expect(reportPathsFor('seek')).toEqual({ md: 'seek-report.md', json: 'seek-report.json' });
+        expect(reportPathsFor('seek-gemma')).toEqual({ md: 'seek-gemma-report.md', json: 'seek-gemma-report.json' });
+    });
+
+    it('Finding #5: visible sidecar directory label matches manifest.name Index', () => {
+        expect(sidecarVisibleDirLabel('Seek')).toBe('Seek Index');
+        expect(sidecarVisibleDirLabel('Seek Gemma')).toBe('Seek Gemma Index');
+    });
+});

@@ -40,13 +40,17 @@ export function setIcon(_el: HTMLElement, _iconId: string): void {}
 // one of its pure exports (titleNavCoverage) doesn't die on `extends undefined`.
 // Bodies stay empty on purpose: nothing here is exercised, and a stub with
 // behaviour would invite tests that assert against the stub instead of Obsidian.
+export class App {}
 export class Component {
     onload(): void {}
     onunload(): void {}
 }
+export class PluginSettingTab {}
 export class Modal extends Component {
-    constructor(_app?: unknown) {
+    app: unknown;
+    constructor(app?: unknown) {
         super();
+        this.app = app;
     }
     open(): void {}
     close(): void {}

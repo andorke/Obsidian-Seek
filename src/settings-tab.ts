@@ -144,6 +144,10 @@ function strategyOf(denseWeight: number): Strategy {
     return denseWeight <= 0.55 ? 'keyword' : 'balanced';
 }
 
+export function sidecarVisibleDirLabel(pluginName: string): string {
+    return `${pluginName || 'Seek'} Index`;
+}
+
 export class SeekSettingTab extends PluginSettingTab {
     // Async index/model snapshots, loaded once per tab open (guarded null→fetch→re-render).
     private stats: IndexStats | null = null;
@@ -332,18 +336,19 @@ export class SeekSettingTab extends PluginSettingTab {
         // (see main.ts sidecarConfigDir). Showing vault.configDir would misreport
         // the index location to a renamed-config user, whose index still lives here.
         locHidden.createSpan({ text: `inside the hidden .obsidian config folder.` });
+        const visibleDir = sidecarVisibleDirLabel(this.plugin.manifest.name);
         const locRoot = locList.createEl('li');
         locRoot.createEl('strong', { text: 'Vault root: ' });
-        locRoot.createSpan({ text: 'a visible "Seek Index" folder will appear in your vault. Choose this only if you use Obsidian Sync with a mobile or tablet override config folder.' });
-        indexLoc.descEl.createDiv({ text: 'Takes effect after reloading Seek.' });
+        locRoot.createSpan({ text: `a visible "${visibleDir}" folder will appear in your vault. Choose this only if you use Obsidian Sync with a mobile or tablet override config folder.` });
+        indexLoc.descEl.createDiv({ text: `Takes effect after reloading ${this.plugin.manifest.name}.` });
         indexLoc.addDropdown(dd => dd
             .addOption('config', `Hidden (.obsidian, recommended)`)
-            .addOption('visible', 'Vault root (Seek Index/)')
+            .addOption('visible', `Vault root (${visibleDir}/)`)
             .setValue(this.s.sidecarIndexLocation)
             .onChange(async v => {
                 this.s.sidecarIndexLocation = v as SidecarIndexLocation;
                 await this.save();
-                new Notice('Seek: index location changed — reload Seek (or restart Obsidian) for it to take effect.', 8000);
+                new Notice(`${this.plugin.manifest.name}: index location changed — reload ${this.plugin.manifest.name} (or restart Obsidian) for it to take effect.`, 8000);
             }));
     }
 

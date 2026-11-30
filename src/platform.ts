@@ -36,9 +36,16 @@ export function isMobilePlatform(): boolean {
 // the defaults; a stored value is migrated to 'webgpu' on read.
 export type BackendChoice = 'auto' | 'webgpu' | 'wasm';
 
-const OVERRIDE_KEY = 'seek-backend-override';  // BackendChoice; absent/invalid = auto
-const DEMOTED_KEY = 'seek-webgpu-demoted';     // '1' once a mobile WebGPU reindex was OS-killed
-const ACTIVE_KEY = 'seek-active-backend';      // 'webgpu' | 'wasm' — backend the last load resolved to
+let storageScope = 'seek';
+
+// Scope per-device localStorage keys by manifest.id so co-installed builds
+// (e.g. 'seek' and 'seek-gemma') never share backend overrides or crash demotes.
+export function setPlatformStorageScope(pluginId: string): void {
+    storageScope = pluginId || 'seek';
+}
+function overrideKey(): string { return `${storageScope}-backend-override`; }
+function demotedKey(): string { return `${storageScope}-webgpu-demoted`; }
+function activeKey(): string { return `${storageScope}-active-backend`; }
 
 // Every localStorage access below is raw per-origin (`window.localStorage`) BY
 // DESIGN — these are per-device, never-synced backend keys (see the section
@@ -49,11 +56,12 @@ const ACTIVE_KEY = 'seek-active-backend';      // 'webgpu' | 'wasm' — backend 
 // User's explicit per-device override, or 'auto' (absent / unreadable).
 export function getBackendOverride(): BackendChoice {
     try {
-        const v = window.localStorage.getItem(OVERRIDE_KEY);
+        const key = overrideKey();
+        const v = window.localStorage.getItem(key);
         if (v === 'webgpu' || v === 'wasm' || v === 'auto') return v;
         // Retired opt-ins: both asked this device for the GPU, so keep that.
         if (v === 'webgpu-query' || v === 'wgsl') {
-            window.localStorage.setItem(OVERRIDE_KEY, 'webgpu');
+            window.localStorage.setItem(key, 'webgpu');
             return 'webgpu';
         }
     } catch { /* localStorage unavailable — treat as auto */ }
@@ -62,7 +70,7 @@ export function getBackendOverride(): BackendChoice {
 
 export function setBackendOverride(choice: BackendChoice): void {
     try {
-        window.localStorage.setItem(OVERRIDE_KEY, choice);
+        window.localStorage.setItem(overrideKey(), choice);
         // Re-opting into WebGPU clears any sticky demote: the user is
         // explicitly asking this device to try the GPU again, so honour it.
         if (choice === 'webgpu') clearWebgpuDemoted();
@@ -70,16 +78,16 @@ export function setBackendOverride(choice: BackendChoice): void {
 }
 
 export function isWebgpuDemoted(): boolean {
-    try { return window.localStorage.getItem(DEMOTED_KEY) === '1'; } catch { return false; }
+    try { return window.localStorage.getItem(demotedKey()) === '1'; } catch { return false; }
 }
 export function clearWebgpuDemoted(): void {
-    try { window.localStorage.removeItem(DEMOTED_KEY); } catch { /* best-effort */ }
+    try { window.localStorage.removeItem(demotedKey()); } catch { /* best-effort */ }
 }
 
 // Stamp the backend the model actually loaded on. Read at next boot by
 // maybeDemoteOnCrash to decide whether a crash implicates WebGPU.
 export function recordActiveBackend(device: string): void {
-    try { window.localStorage.setItem(ACTIVE_KEY, device === 'webgpu' ? 'webgpu' : 'wasm'); }
+    try { window.localStorage.setItem(activeKey(), device === 'webgpu' ? 'webgpu' : 'wasm'); }
     catch { /* best-effort */ }
 }
 
@@ -135,8 +143,8 @@ export function maybeDemoteOnCrash(verdict: string): boolean {
     if (verdict !== 'crash-while-indexing-foreground') return false;
     if (!Platform.isMobile) return false;
     try {
-        if (window.localStorage.getItem(ACTIVE_KEY) !== 'webgpu') return false;
-        window.localStorage.setItem(DEMOTED_KEY, '1');
+        if (window.localStorage.getItem(activeKey()) !== 'webgpu') return false;
+        window.localStorage.setItem(demotedKey(), '1');
         return true;
     } catch { return false; }
 }

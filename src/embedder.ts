@@ -31,9 +31,11 @@ import {
     type WarmupProfile,
 } from './iframe-runner';
 
-// localStorage namespace for the warmup-skip fingerprint. Bumping the prefix
-// to "v2" (etc.) is a fast cache-wipe if the schema ever breaks.
-const WARMUP_FP_KEY = 'seek:warmup-fingerprint:v1';
+// localStorage namespace for the warmup-skip fingerprint, scoped by pluginId so
+// co-installed builds ('seek' vs 'seek-gemma') never clobber each other's cache.
+export function warmupFingerprintKey(pluginId = 'seek'): string {
+    return `${pluginId || 'seek'}:warmup-fingerprint:v1`;
+}
 
 // Fingerprint composition. Any change invalidates the stored fingerprint and
 // forces a one-time re-warmup that re-writes the new value. The pieces:
@@ -64,12 +66,12 @@ export function warmupFingerprint(modelId: string, dtype: Dtype, revision: strin
 // localStorage is sync, fast, and reliable in the Obsidian renderer process.
 // Wrapped because private-browsing modes and CSP can disable it; the failure
 // mode is "warmup runs every time" which is exactly today's behavior.
-function readWarmupFingerprint(): string | null {
-    try { return window.localStorage.getItem(WARMUP_FP_KEY); }
+function readWarmupFingerprint(key: string): string | null {
+    try { return window.localStorage.getItem(key); }
     catch { return null; }
 }
-function writeWarmupFingerprint(fp: string): void {
-    try { window.localStorage.setItem(WARMUP_FP_KEY, fp); }
+function writeWarmupFingerprint(key: string, fp: string): void {
+    try { window.localStorage.setItem(key, fp); }
     catch { /* swallow — storage unavailable; skip-cache is best-effort */ }
 }
 
@@ -162,7 +164,15 @@ export const PLUGIN_VERSION = typeof __PLUGIN_VERSION__ !== 'undefined' ? __PLUG
 export const EMBEDDING_DIM = ACTIVE_MODEL_SPEC.dim;
 
 export class LocalEmbedder {
-    private runner = new IframeRunner();
+    private readonly pluginId: string;
+    private readonly warmupFpKey: string;
+    private runner: IframeRunner;
+
+    constructor(pluginId = 'seek') {
+        this.pluginId = pluginId || 'seek';
+        this.warmupFpKey = warmupFingerprintKey(this.pluginId);
+        this.runner = new IframeRunner(this.pluginId);
+    }
 
     private _device: Device = 'wasm';
     private _engine: 'ort' | 'wgsl' = 'ort';
@@ -305,7 +315,7 @@ export class LocalEmbedder {
         // (the query-only profile went with the 'webgpu-query' mode).
         const profile: WarmupProfile = 'full';
         const expectedFp = warmupFingerprint(effectiveModelId, dtype, effectiveRevision, profile);
-        const skipWarmup = readWarmupFingerprint() === expectedFp;
+        const skipWarmup = readWarmupFingerprint(this.warmupFpKey) === expectedFp;
 
         // Remember the args so recycle() can rebuild the same pipeline.
         this._lastRequested = requested;
@@ -386,7 +396,7 @@ export class LocalEmbedder {
         // Not for the WGSL engine: the fingerprint records that ORT/Dawn's shape
         // grid is warm, which a WGSL load never touches.
         if (result.device === 'webgpu' && result.engine !== 'wgsl') {
-            writeWarmupFingerprint(expectedFp);
+            writeWarmupFingerprint(this.warmupFpKey, expectedFp);
         }
 
         if (requested === 'wgsl' || requested === 'wgsl-wasm') {
@@ -631,7 +641,7 @@ export class LocalEmbedder {
         // Disposing the old runner rejects its in-flight RPCs (tagged DISPOSED);
         // an in-flight load() is abandoned with it, so drop the latch too.
         const oldRunner = this.runner;
-        this.runner = new IframeRunner();
+        this.runner = new IframeRunner(this.pluginId);
         this.runner.onEvent = this._onIframeEvent;
         this._initPromise = null;
         this._loadPromise = null;

@@ -19,7 +19,7 @@
 import { Modal, Notice, Plugin, TFile } from 'obsidian';
 import type { App } from 'obsidian';
 import { LocalEmbedder, LOCAL_MODEL, LEGACY_ENGLISH_MODEL_ID, EMBEDDING_DIM } from './embedder';
-import { activeModelSpec, resolveOverrideSpec, evictStaleModelCaches, deleteModelCaches, probeModelDownloaded } from './model-registry';
+import { activeModelSpec, resolveOverrideSpec, evictStaleModelCaches, deleteModelCaches, probeModelDownloaded, MODEL_REGISTRY } from './model-registry';
 import { pluginIdentity, identityMatches, identityFromMeta } from './identity';
 import { sweepOrphanTmpFiles } from './sidecar';
 import type { SeekSettings, IndexCompleteEntry, ModelDeliveryEntry, SearchEntry, ScoredChunk, Device } from './types';
@@ -40,7 +40,7 @@ import {
 } from './insert-link';
 import { indexBannerSpec, INDEX_STALE_MSG, INDEX_SYNCING_MSG, INDEX_PEER_AHEAD_MSG, type DegradedReason } from './index-notice';
 import { SeekSettingTab } from './settings-tab';
-import { collectPlatformInfo, isMobilePlatform, resolveDevice, recordActiveBackend, maybeDemoteOnCrash, isUnexpectedGpuLoss } from './platform';
+import { collectPlatformInfo, isMobilePlatform, resolveDevice, recordActiveBackend, maybeDemoteOnCrash, isUnexpectedGpuLoss, setPlatformStorageScope } from './platform';
 import { CompositorPacer } from './pacer';
 import { shouldUnloadEmbedder, type UnloadGateState } from './embedder-lifecycle';
 import { drainCatchUp, CATCHUP_MAX_FILES_PER_BURST, CATCHUP_BURST_BUDGET_MS } from './catchup';
@@ -384,6 +384,8 @@ export default class SeekPlugin extends Plugin {
             if (!this.orchestrator) { new Notice('Seek: still loading — try again in a moment'); return; }
             this.openSearchModal();
         });
+        setPlatformStorageScope(this.manifest.id);
+        this.embedder = new LocalEmbedder(this.manifest.id);
         this.logger = new SeekLogger(this.app, this.manifest.id);
         // Sweep any pre-existing root-level seek-log/init/captures files into the
         // hidden LOG_DIR next to the index, THEN tail-truncate this device's log if it
@@ -702,7 +704,7 @@ export default class SeekPlugin extends Plugin {
         // would collide with it. The scheme is deliberately READ-ONLY: any web
         // page can fire an obsidian:// URL, so no write/reindex/config action is
         // ever exposed here — those stay command/CLI-only where intent is explicit.
-        this.registerObsidianProtocolHandler('seek', (params) => {
+        this.registerObsidianProtocolHandler(this.manifest.id, (params) => {
             // Obsidian percent-DECODES params, so `%23`→`#` etc. arrive clean.
             // The producer must encode `#` (URL fragment delimiter AND Seek's
             // own `#tag` sigil) — the modal's "copy link" action does this.
@@ -743,7 +745,7 @@ export default class SeekPlugin extends Plugin {
         if (typeof registerCliHandler === 'function') {
             registerCliHandler.call(
                 this,
-                'seek:search',
+                `${this.manifest.id}:search`,
                 'Seek on-device semantic search (hybrid BM25 + dense embeddings + recency)',
                 {
                     query: { value: '<text>', description: 'Search query (supports inline filters: #tag, tag:, path:, [k:v], dates)', required: true },
@@ -890,7 +892,7 @@ export default class SeekPlugin extends Plugin {
 
             registerCliHandler.call(
                 this,
-                'seek:insert-link',
+                `${this.manifest.id}:insert-link`,
                 'Seek search and insert a link to a result at the active editor cursor',
                 {
                     query: { value: '<text>', description: 'Search query (supports inline filters: #tag, tag:, path:, [k:v], dates)', required: true },
@@ -1201,7 +1203,10 @@ export default class SeekPlugin extends Plugin {
                     catch { /* private mode / unsupported */ }
                     let evicted = { seen: 0, deleted: 0 };
                     try {
-                        if (typeof caches !== 'undefined') evicted = await evictStaleModelCaches(caches, spec.repo);
+                        // Preserve every registered sibling model repo (e.g. Granite + Gemma)
+                        // so co-installed seek and seek-gemma never evict each other's weights.
+                        const keepRepos = [...new Set([...Object.values(MODEL_REGISTRY).map(m => m.repo), spec.repo])];
+                        if (typeof caches !== 'undefined') evicted = await evictStaleModelCaches(caches, keepRepos);
                     } catch (e) {
                         await this.logger.appendError('model-evict', e);
                     }
@@ -2105,6 +2110,8 @@ export default class SeekPlugin extends Plugin {
                 this.recents,
                 (entry, shown) => this.emitSeekSearch(entry, shown),
                 (info) => this.emitSeekOpen(info),
+                this.manifest.id,
+                this.manifest.name,
             ).open();
         } catch (e) {
             // Synchronous failure path (rare — only if the Modal ctor or

@@ -127,7 +127,9 @@ export function selectQueryBucket(tokenCount: number): number {
     for (const b of QUERY_SEQ_BUCKETS) if (tokenCount <= b) return b;
     return QUERY_SEQ_BUCKETS[QUERY_SEQ_BUCKETS.length - 1];
 }
-const IFRAME_ID = 'seek-runtime-iframe';
+export function iframeDomId(pluginId = 'seek'): string {
+    return `${pluginId || 'seek'}-runtime-iframe`;
+}
 const READY_TIMEOUT_MS = 30_000;
 
 // Per-RPC timeout. The iframe WebContent process can be jetsam-killed mid-RPC on
@@ -253,6 +255,7 @@ interface IframeMsg {
 }
 
 export class IframeRunner {
+    private readonly domId: string;
     private iframe: HTMLIFrameElement | null = null;
     private pending = new Map<string, Pending>();
     private listener: ((e: MessageEvent) => void) | null = null;
@@ -260,6 +263,10 @@ export class IframeRunner {
     // Survives recycle (same runner instance rebuilds the iframe); the
     // embedder re-wires it across teardown() which swaps the runner.
     onEvent: ((event: IframeEvent) => void) | null = null;
+
+    constructor(pluginId = 'seek') {
+        this.domId = iframeDomId(pluginId);
+    }
 
     async init(): Promise<IframeInit> {
         const result: IframeInit = {
@@ -341,7 +348,7 @@ export class IframeRunner {
             // closes), and its contentWindow postMessage must reach the `window`
             // message listener bound above.
             this.iframe = window.document.createElement('iframe');
-            this.iframe.id = IFRAME_ID;
+            this.iframe.id = this.domId;
             this.iframe.addClass('seek-hidden');
             // LOAD-BEARING: no `sandbox` attribute. A srcdoc iframe with no sandbox
             // inherits Obsidian's real origin (`capacitor://localhost` on iOS,

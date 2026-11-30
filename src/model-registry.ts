@@ -152,9 +152,10 @@ export const TRANSFORMERS_CACHE_NAME = 'transformers-cache';
 // True if `url` is a transformers HF model fetch for some repo OTHER than keepRepo.
 // Matches the repo as a path segment (`/<repo>/resolve/`) so a repo that is a prefix
 // of another (…/granite vs …/granite-2) is not mistakenly kept or evicted.
-export function shouldEvictCacheUrl(url: string, keepRepo: string): boolean {
+export function shouldEvictCacheUrl(url: string, keepRepo: string | readonly string[]): boolean {
     if (!url.includes('huggingface.co') || !url.includes('/resolve/')) return false;
-    return !url.includes(`/${keepRepo}/resolve/`);
+    const repos = Array.isArray(keepRepo) ? keepRepo : [keepRepo];
+    return !repos.some(r => url.includes(`/${r}/resolve/`));
 }
 
 export interface EvictionResult { seen: number; deleted: number }
@@ -201,7 +202,7 @@ export async function deleteModelCaches(
 // tests inject a structural fake via `as unknown as CacheStorage`.
 export async function evictStaleModelCaches(
     caches: CacheStorage,
-    keepRepo: string,
+    keepRepo: string | readonly string[],
 ): Promise<EvictionResult> {
     if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return { seen: 0, deleted: 0 };
     const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
