@@ -1236,6 +1236,22 @@ export default class SeekPlugin extends Plugin {
                 if (!entry.pass) {
                     console.warn(`[seek] model loaded with warnings on ${entry.actualDevice} — see the logging report (Settings → Seek).`);
                 }
+                if (this.settings.sidecarEnabled && !this.isIndexBusy()) {
+                    void (async () => {
+                        this.pushTaskContext('reconcile');
+                        try {
+                            const count = await this.orchestrator?.indexedChunkCount();
+                            if (count === 0 && !this.isIndexBusy()) {
+                                await this.orchestrator?.reconcileSidecarIfChanged();
+                                this.applyPeerAheadBanner();
+                            }
+                        } catch (he) {
+                            await this.logger.appendError('sidecar-hydrate-post-load', he).catch(() => {});
+                        } finally {
+                            this.popTaskContext('reconcile');
+                        }
+                    })();
+                }
             } catch (e) {
                 this.modelLoadPromise = null; // allow retry
                 await this.logger.appendError('ensureModelLoaded', e);

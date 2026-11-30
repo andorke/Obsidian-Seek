@@ -612,7 +612,16 @@ export class LocalEmbedder {
         if (!initEntry.iframeReady) {
             throw new Error(`iframe init failed: ${initEntry.error ?? 'unknown'}`);
         }
-        await this.runner.loadTokenizer(modelId, revision);
+        try {
+            await this.runner.loadTokenizer(modelId, revision);
+        } catch (e) {
+            if (!this._loaded) {
+                this._tokenizerLoaded = false;
+                this.runner.dispose();
+                this._initPromise = null;
+            }
+            throw e;
+        }
         // A model load that finished during the await already serves tokenCounts
         // (and the iframe declined the standalone copy), so don't claim one.
         if (!this._loaded) this._tokenizerLoaded = true;

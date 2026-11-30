@@ -1,4 +1,6 @@
 // Regression tests for co-installation & plugin-id isolation (seek-gemma vs upstream seek).
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { App } from 'obsidian';
 import {
@@ -133,5 +135,14 @@ describe('co-installation isolation (seek-gemma vs upstream seek)', () => {
     it('Finding #5: visible sidecar directory label matches manifest.name Index', () => {
         expect(sidecarVisibleDirLabel('Seek')).toBe('Seek Index');
         expect(sidecarVisibleDirLabel('Seek Gemma')).toBe('Seek Gemma Index');
+    });
+
+    it('Android/mobile search modal honors --safe-area-inset-top and header offset', () => {
+        const css = fs.readFileSync(path.join(process.cwd(), 'styles.css'), 'utf8');
+        const mobileBlockStart = css.indexOf('.seek-modal.seek-mobile.modal {');
+        const mobileBlockEnd = css.indexOf('}', mobileBlockStart);
+        const block = css.slice(mobileBlockStart, mobileBlockEnd);
+        expect(block).toContain('var(--safe-area-inset-top');
+        expect(block).toContain('var(--header-height');
     });
 });

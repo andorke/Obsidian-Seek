@@ -53,8 +53,8 @@
  * corners round so the panel reads as an overlay, not a full-bleed takeover. Tune
  * the look by changing this one value. */
 .seek-modal.seek-mobile.modal {
-    --seek-mobile-gap: 2rem;
-    --seek-top: calc(env(safe-area-inset-top, 0px) + var(--seek-mobile-gap));
+    --seek-mobile-gap: calc(var(--header-height, 44px) + var(--size-4-4, 16px));
+    --seek-top: calc(max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px), 24px) + var(--seek-mobile-gap));
     width: 100vw;
     max-width: 100vw;
     margin-top: var(--seek-top);
@@ -78,6 +78,7 @@
  * it reads as a panel, not a top-pinned sheet. The keyboard-aware vertical
  * sizing (margin-top / max-height) is inherited from the mobile rule. */
 .seek-modal.seek-mobile.seek-tablet.modal {
+    --seek-mobile-gap: 2rem;
     width: min(820px, 90vw);
     max-width: 90vw;
     border: 1px solid var(--background-modifier-border);

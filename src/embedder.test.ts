@@ -443,3 +443,31 @@ describe('query-embed LRU cache', () => {
         expect((await e.embed('q0')).cacheHit).toBe(true);    // q0 survived via recency
     });
 });
+
+describe('LocalEmbedder.ensureTokenizer failure recovery', () => {
+    it('disposes the iframe and resets init state if loadTokenizer throws, so retry boots a clean iframe', async () => {
+        let initCalls = 0;
+        let disposeCalls = 0;
+        let tokCalls = 0;
+        const e = new LocalEmbedder();
+        (e as unknown as { runner: unknown }).runner = {
+            init: async () => {
+                initCalls++;
+                return { buildTimestamp: 't', cdnUrl: 'c', transformersVersion: '4.2.0', ready: true, error: null, initMs: 1 };
+            },
+            dispose: () => { disposeCalls++; },
+            loadTokenizer: async () => {
+                tokCalls++;
+                if (tokCalls === 1) throw new Error('TypeError: Failed to fetch');
+                return { ok: true, cached: false };
+            },
+        };
+
+        await expect(e.ensureTokenizer()).rejects.toThrow(/Failed to fetch/);
+        expect(disposeCalls).toBe(1);
+        expect(initCalls).toBe(1);
+
+        await e.ensureTokenizer();
+        expect(initCalls).toBe(2);
+    });
+});
