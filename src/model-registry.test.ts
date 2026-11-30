@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import type { SeekSettings } from './types';
 import {
     ACTIVE_MODEL_SPEC,
+    EMBEDDING_GEMMA_300M_Q4,
     ML97_GBQ4,
     activeModelSpec,
     resolveOverrideSpec,
@@ -14,9 +15,10 @@ import {
     evictStaleModelCaches,
     isCacheUrlForRepo,
     deleteModelCaches,
+    probeModelDownloaded,
 } from './model-registry';
 
-const ACTIVE_REPO = ML97_GBQ4.repo;
+const ACTIVE_REPO = ACTIVE_MODEL_SPEC.repo;
 // Only modelRepoOverride / modelRevisionOverride are read; the rest is irrelevant.
 const settings = (o: Partial<SeekSettings> = {}): SeekSettings => o as unknown as SeekSettings;
 
@@ -24,9 +26,18 @@ const hfUrl = (repo: string, file = 'onnx/model_q4.onnx') =>
     `https://huggingface.co/${repo}/resolve/main/${file}`;
 
 describe('activeModelSpec / resolveOverrideSpec', () => {
-    it('no override → shipped default spec', () => {
+    it('no override → shipped default spec (EmbeddingGemma-300m q4 768d)', () => {
         expect(activeModelSpec(settings())).toBe(ACTIVE_MODEL_SPEC);
-        expect(activeModelSpec(settings()).key).toBe(ML97_GBQ4.key);
+        expect(activeModelSpec(settings()).key).toBe(EMBEDDING_GEMMA_300M_Q4.key);
+        expect(ACTIVE_MODEL_SPEC.repo).toBe('onnx-community/embeddinggemma-300m-ONNX');
+        expect(ACTIVE_MODEL_SPEC.revision).toBe('5090578d9565bb06545b4552f76e6bc2c93e4a66');
+        expect(ACTIVE_MODEL_SPEC.dim).toBe(768);
+        expect(ACTIVE_MODEL_SPEC.dtype).toBe('q4');
+        expect(ACTIVE_MODEL_SPEC.outputMode).toBe('sentence_embedding');
+        expect(ACTIVE_MODEL_SPEC.supportsWgsl).toBe(false);
+        expect(ACTIVE_MODEL_SPEC.queryPrefix).toBe('task: search result | query: ');
+        expect(ACTIVE_MODEL_SPEC.webgpuModelFileName).toBe('model_no_gather');
+        expect(ACTIVE_MODEL_SPEC.approxSizeMB).toBe(215);
     });
 
     it('empty / whitespace override → still the default', () => {
@@ -39,8 +50,10 @@ describe('activeModelSpec / resolveOverrideSpec', () => {
         const s = activeModelSpec(settings({ modelRepoOverride: '  acme/my-embed  ' }));
         expect(s.repo).toBe('acme/my-embed');
         expect(s.key).toBe('acme/my-embed');   // identity = override repo → drifts vs stored index
-        expect(s.dim).toBe(ML97_GBQ4.dim);      // inherits the standard layout/dim/dtype
-        expect(s.dtype).toBe(ML97_GBQ4.dtype);
+        expect(s.dim).toBe(ACTIVE_MODEL_SPEC.dim);      // inherits the active model layout/dim/dtype
+        expect(s.dtype).toBe(ACTIVE_MODEL_SPEC.dtype);
+        expect(s.outputMode).toBe(ACTIVE_MODEL_SPEC.outputMode);
+        expect(s.supportsWgsl).toBe(ACTIVE_MODEL_SPEC.supportsWgsl);
     });
 
     it('revision override threads through (else null)', () => {
@@ -153,5 +166,28 @@ describe('deleteModelCaches', () => {
     it('no-ops cleanly when the transformers cache is absent', async () => {
         const f = fakeCaches([], /* present */ false);
         expect(await deleteModelCaches(f.cs, ACTIVE_REPO)).toEqual({ seen: 0, deleted: 0 });
+    });
+});
+
+describe('probeModelDownloaded', () => {
+    it('requires .onnx_data when spec declares external weights (both model_q4 and model_no_gather_q4)', async () => {
+        const base = `https://huggingface.co/${EMBEDDING_GEMMA_300M_Q4.repo}/resolve/${EMBEDDING_GEMMA_300M_Q4.revision}`;
+        const graphOnly = fakeCaches([`${base}/onnx/model_q4.onnx`, `${base}/tokenizer.json`]);
+        expect((await probeModelDownloaded(graphOnly.cs, EMBEDDING_GEMMA_300M_Q4)).downloaded).toBe(false);
+
+        const withWasmData = fakeCaches([`${base}/onnx/model_q4.onnx`, `${base}/onnx/model_q4.onnx_data`]);
+        expect((await probeModelDownloaded(withWasmData.cs, EMBEDDING_GEMMA_300M_Q4)).downloaded).toBe(true);
+
+        const withNoGatherData = fakeCaches([`${base}/onnx/model_no_gather_q4.onnx`, `${base}/onnx/model_no_gather_q4.onnx_data`]);
+        expect((await probeModelDownloaded(withNoGatherData.cs, EMBEDDING_GEMMA_300M_Q4)).downloaded).toBe(true);
+    });
+
+    it('still checks .onnx for single-file models like ML97_GBQ4', async () => {
+        const base = `https://huggingface.co/${ML97_GBQ4.repo}/resolve/${ML97_GBQ4.revision}`;
+        const tokOnly = fakeCaches([`${base}/tokenizer.json`]);
+        expect((await probeModelDownloaded(tokOnly.cs, ML97_GBQ4)).downloaded).toBe(false);
+
+        const withOnnx = fakeCaches([`${base}/onnx/model_q4.onnx`]);
+        expect((await probeModelDownloaded(withOnnx.cs, ML97_GBQ4)).downloaded).toBe(true);
     });
 });

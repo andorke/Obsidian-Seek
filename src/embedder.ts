@@ -106,9 +106,10 @@ export interface EmbedBatchTimed {
 // logits??token_embeddings fallback chain and applies CLS+normalize itself
 // (verified: CLS(token_embeddings) ≡ its baked sentence_embedding, cos 1.0).
 // The HF repo Seek embeds with — and the index's drift-identity stamp. Derived
-// from the active registry spec so a code-level model switch (model-registry.ts
-// ACTIVE_MODEL_KEY) changes this string; the model-vs-index drift check reads it
-// to route every device to a full reindex. See model-registry.ts for the why.
+// from the active registry spec (currently EmbeddingGemma-300m ONNX q4, 768-d,
+// sentence_embedding output + asymmetric query/doc prompts) so a code-level model
+// switch (model-registry.ts ACTIVE_MODEL_KEY) changes MODEL_ID / EMBEDDING_DIM
+// together and routes every device to a full reindex. See model-registry.ts.
 export const MODEL_ID = ACTIVE_MODEL_SPEC.repo;
 
 // The pinned commit sha (or null = track main) the index is built against. Stamped

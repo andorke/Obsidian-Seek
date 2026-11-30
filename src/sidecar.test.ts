@@ -184,8 +184,9 @@ describe('record codec', () => {
 
     it('decodeRecord asserts the stored dim — a stride mismatch fails loud (F9)', () => {
         const enc = encodeRecord(tiers(7));
-        expect(() => decodeRecord(enc.buffer as ArrayBuffer, 0)).not.toThrow();        // default dim round-trips
-        expect(() => decodeRecord(enc.buffer as ArrayBuffer, 0, 768)).toThrow(/dim/);  // wrong stride → refuse to mis-slice
+        const wrongDim = Q_BYTES === 768 ? 384 : 768;
+        expect(() => decodeRecord(enc.buffer as ArrayBuffer, 0)).not.toThrow();             // default dim round-trips
+        expect(() => decodeRecord(enc.buffer as ArrayBuffer, 0, wrongDim)).toThrow(/dim/);  // wrong stride → refuse to mis-slice
     });
 
     it('decodeRecord rejects a CRC-corrupt record (GAP-1)', () => {

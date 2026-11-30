@@ -24,6 +24,8 @@
 
 import type { Dtype, SeekSettings } from './types';
 
+export type ModelOutputMode = 'cls' | 'sentence_embedding';
+
 export interface ModelSpec {
     // Stable identity for the index drift-stamp + storage namespacing. For shipped
     // models this equals `repo`, so MODEL_ID === repo === identity and a switch
@@ -40,18 +42,23 @@ export interface ModelSpec {
     files: string[];
     dim: number;
     dtype: Dtype;
+    // 'cls' = FeatureExtractionPipeline with CLS pooling (Granite/ModernBERT);
+    // 'sentence_embedding' = AutoModel reading outputs.sentence_embedding directly (Gemma).
+    outputMode: ModelOutputMode;
+    // Whether the hand-written WGSL engine supports this model's architecture.
+    supportsWgsl: boolean;
+    // Asymmetric query prompt prepended before tokenization (empty for symmetric encoders).
+    queryPrefix: string;
+    // Optional WebGPU-preferred ONNX stem (e.g. 'model_no_gather' → onnx/model_no_gather_q4.onnx).
+    webgpuModelFileName?: string;
+    // Approximate download size in MB displayed in settings UI.
+    approxSizeMB: number;
 }
 
-// The ml97 GBQ-int4 model shipped today (mirrors the legacy embedder.MODEL_ID
-// string exactly, so deriving MODEL_ID from this is a no-op for the index identity).
+// Legacy ml97 GBQ-int4 model (kept registered for reference/fallback).
 export const ML97_GBQ4: ModelSpec = {
     key: 'tooape/granite-embedding-97m-multilingual-r2-GBQ4-ONNX',
     repo: 'tooape/granite-embedding-97m-multilingual-r2-GBQ4-ONNX',
-    // Pinned to an immutable commit sha (F10): transformers.js fetches resolve/<sha>
-    // and the sidecar gate refuses cross-revision hydration, so two devices can't mix
-    // vector spaces if the repo's `main` ever moves. Bump this when shipping a new
-    // build (fires model-vs-index drift → full reindex). NOTE: changing it re-fetches
-    // the model bytes once — the resolve URL, and thus the Cache-API key, changes.
     revision: '54db88c5667bd79b4aea24ea6027a7ef45a7bbb5',
     files: [
         'config.json',
@@ -62,16 +69,45 @@ export const ML97_GBQ4: ModelSpec = {
     ],
     dim: 384,
     dtype: 'q4',
+    outputMode: 'cls',
+    supportsWgsl: true,
+    queryPrefix: '',
+    approxSizeMB: 100,
+};
+
+// EmbeddingGemma-300m ONNX q4 (768-d native sentence_embedding + asymmetric prompts).
+export const EMBEDDING_GEMMA_300M_Q4: ModelSpec = {
+    key: 'onnx-community/embeddinggemma-300m-ONNX',
+    repo: 'onnx-community/embeddinggemma-300m-ONNX',
+    revision: '5090578d9565bb06545b4552f76e6bc2c93e4a66',
+    files: [
+        'config.json',
+        'tokenizer.json',
+        'tokenizer_config.json',
+        'special_tokens_map.json',
+        'onnx/model_q4.onnx',
+        'onnx/model_q4.onnx_data',
+        'onnx/model_no_gather_q4.onnx',
+        'onnx/model_no_gather_q4.onnx_data',
+    ],
+    dim: 768,
+    dtype: 'q4',
+    outputMode: 'sentence_embedding',
+    supportsWgsl: false,
+    queryPrefix: 'task: search result | query: ',
+    webgpuModelFileName: 'model_no_gather',
+    approxSizeMB: 215,
 };
 
 export const MODEL_REGISTRY: Record<string, ModelSpec> = {
     [ML97_GBQ4.key]: ML97_GBQ4,
+    [EMBEDDING_GEMMA_300M_Q4.key]: EMBEDDING_GEMMA_300M_Q4,
 };
 
 // The model Seek ships with by default. A code-level model switch = point this at
 // a different registered key (and add its ModelSpec) — MODEL_ID follows, and the
 // existing model-vs-index drift check routes every device to a full reindex.
-export const ACTIVE_MODEL_KEY = ML97_GBQ4.key;
+export const ACTIVE_MODEL_KEY = EMBEDDING_GEMMA_300M_Q4.key;
 
 // The default active spec (no settings override). embedder.MODEL_ID derives from
 // this so the index identity stamp stays a plain module constant.
@@ -87,9 +123,14 @@ export function resolveOverrideSpec(settings: SeekSettings): ModelSpec | null {
         key: repo,
         repo,
         revision: settings.modelRevisionOverride?.trim() || null,
-        files: ML97_GBQ4.files, // assume the standard transformers.js repo layout
-        dim: ML97_GBQ4.dim,
-        dtype: ML97_GBQ4.dtype,
+        files: ACTIVE_MODEL_SPEC.files,
+        dim: ACTIVE_MODEL_SPEC.dim,
+        dtype: ACTIVE_MODEL_SPEC.dtype,
+        outputMode: ACTIVE_MODEL_SPEC.outputMode,
+        supportsWgsl: ACTIVE_MODEL_SPEC.supportsWgsl,
+        queryPrefix: ACTIVE_MODEL_SPEC.queryPrefix,
+        webgpuModelFileName: ACTIVE_MODEL_SPEC.webgpuModelFileName,
+        approxSizeMB: ACTIVE_MODEL_SPEC.approxSizeMB,
     };
 }
 
@@ -210,12 +251,15 @@ export async function probeModelDownloaded(
         if (!(await caches.has(TRANSFORMERS_CACHE_NAME))) return { downloaded: false, persisted };
         const cache = await caches.open(TRANSFORMERS_CACHE_NAME);
         const reqs = await cache.keys();
-        // The largest file is the ONNX weights; its presence is the download canary
-        // (the small JSON configs alone = a partial/aborted fetch). Fall back to the
-        // last declared file if a spec ever ships without an .onnx entry.
-        const weightFile = spec.files.find(f => f.endsWith('.onnx')) ?? spec.files[spec.files.length - 1];
-        const downloaded = reqs.some(r =>
-            r.url.includes(`/${spec.repo}/resolve/`) && r.url.includes(weightFile));
+        // For external-data ONNX models (.onnx graph ~0.5 MB + .onnx_data weights ~195 MB),
+        // require one of the declared .onnx_data files so a partial graph-only fetch never
+        // reports Downloaded. Fall back to .onnx for single-file models.
+        const dataFiles = spec.files.filter(f => f.endsWith('.onnx_data'));
+        const weightCandidates = dataFiles.length > 0
+            ? dataFiles
+            : [spec.files.find(f => f.endsWith('.onnx')) ?? spec.files[spec.files.length - 1]];
+        const downloaded = weightCandidates.some(weightFile =>
+            reqs.some(r => r.url.includes(`/${spec.repo}/resolve/`) && r.url.includes(weightFile)));
         return { downloaded, persisted };
     } catch {
         return { downloaded: false, persisted };

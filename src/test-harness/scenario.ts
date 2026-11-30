@@ -24,6 +24,7 @@ import { TFile } from 'obsidian';        // the test-stub TFile, so `instanceof 
 import { IndexStore } from '../index-store';
 import { SearchOrchestrator } from '../search';
 import { DEFAULT_SETTINGS } from '../types';
+import { ACTIVE_MODEL_SPEC } from '../model-registry';
 import type { App } from 'obsidian';
 import type { LocalEmbedder } from '../embedder';
 
@@ -103,9 +104,9 @@ function fakeFileCache(content: string | null): { links?: Array<{ link: string; 
 // ── fake embedder: deterministic + content-derived ──────────────────────────
 // Byte-stable (re-embedding identical text yields the identical vector, so the
 // content-hash gate can be exercised) AND shared tokens raise cosine (so a
-// scenario can assert search RESULTS, not just index state). 384-d to match the
-// store's default embeddingDim.
-const DIM = 384;
+// scenario can assert search RESULTS, not just index state). Derived from the
+// active model spec so scenario fixtures stay in lockstep with store embeddingDim.
+const DIM = ACTIVE_MODEL_SPEC.dim;
 export function hashVec(text: string): Float32Array {
     const v = new Float32Array(DIM);
     for (const tok of text.toLowerCase().split(/\W+/)) {
