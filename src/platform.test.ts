@@ -44,50 +44,89 @@ beforeEach(() => {
     setDevice('desktop');
 });
 
-describe('capability allowlist (no override, no demote)', () => {
+describe('capability allowlist — WGSL-capable model (supportsWgsl=true)', () => {
     it('desktop → Seek engine, ORT ladder fallback', () => {
         setDevice('desktop');
-        expect(resolveDevice()).toBe('wgsl');
+        expect(resolveDevice(true)).toBe('wgsl');
     });
 
     it('iPad → Seek engine, ORT ladder fallback', () => {
         setDevice('ipad');
-        expect(resolveDevice()).toBe('wgsl');
+        expect(resolveDevice(true)).toBe('wgsl');
     });
 
     it('iPhone → Seek engine, CPU-only fallback (never ORT WebGPU)', () => {
         setDevice('iphone');
-        expect(resolveDevice()).toBe('wgsl-wasm');
+        expect(resolveDevice(true)).toBe('wgsl-wasm');
     });
 
     it('Android phone → Seek engine, CPU-only fallback (never ORT WebGPU)', () => {
         setDevice('android-phone');
-        expect(resolveDevice()).toBe('wgsl-wasm');
+        expect(resolveDevice(true)).toBe('wgsl-wasm');
     });
 
     it('Android tablet → Seek engine, CPU-only fallback (not the iPad ORT ladder)', () => {
         setDevice('android-tablet');
-        expect(resolveDevice()).toBe('wgsl-wasm');
+        expect(resolveDevice(true)).toBe('wgsl-wasm');
     });
 });
 
-describe('manual override precedence', () => {
+describe('resolveDevice with supportsWgsl=false (EmbeddingGemma default)', () => {
+    it('desktop → ORT auto (WebGPU with WASM fallback)', () => {
+        setDevice('desktop');
+        expect(resolveDevice()).toBe('auto');
+        expect(resolveDevice(false)).toBe('auto');
+    });
+
+    it('iPad → ORT auto (WebGPU with WASM fallback)', () => {
+        setDevice('ipad');
+        expect(resolveDevice()).toBe('auto');
+    });
+
+    it('Android phone / iPhone → WASM by default (no WebGPU warmup on mobile)', () => {
+        setDevice('android-phone');
+        expect(resolveDevice()).toBe('wasm');
+        setDevice('iphone');
+        expect(resolveDevice()).toBe('wasm');
+    });
+
+    it('manual override webgpu → auto (tries ORT WebGPU with safe WASM fallback even on mobile)', () => {
+        setDevice('android-phone');
+        setBackendOverride('webgpu');
+        expect(resolveDevice()).toBe('auto');
+    });
+
+    it('manual override wasm → wasm even on desktop', () => {
+        setDevice('desktop');
+        setBackendOverride('wasm');
+        expect(resolveDevice()).toBe('wasm');
+    });
+
+    it('demoted mobile resolves to wasm on auto path', () => {
+        setDevice('ipad');
+        recordActiveBackend('webgpu');
+        expect(maybeDemoteOnCrash('crash-while-indexing-foreground')).toBe(true);
+        expect(resolveDevice()).toBe('wasm');
+    });
+});
+
+describe('manual override precedence (supportsWgsl=true)', () => {
     it('force wasm overrides an allowlisted iPad', () => {
         setDevice('ipad');
         setBackendOverride('wasm');
-        expect(resolveDevice()).toBe('wasm');
+        expect(resolveDevice(true)).toBe('wasm');
     });
 
     it('force webgpu → Seek engine with the full ORT fallback, even on iPhone', () => {
         setDevice('iphone');
         setBackendOverride('webgpu');
-        expect(resolveDevice()).toBe('wgsl');
+        expect(resolveDevice(true)).toBe('wgsl');
     });
 
     it('force webgpu turns the GPU on for Android too', () => {
         setDevice('android-phone');
         setBackendOverride('webgpu');
-        expect(resolveDevice()).toBe('wgsl');
+        expect(resolveDevice(true)).toBe('wgsl');
     });
 
     it('retired opt-ins (webgpu-query, wgsl) migrate to webgpu and persist', () => {
@@ -101,7 +140,7 @@ describe('manual override precedence', () => {
     it('explicit auto falls back to the allowlist', () => {
         setDevice('android-tablet');
         setBackendOverride('auto');
-        expect(resolveDevice()).toBe('wgsl-wasm');
+        expect(resolveDevice(true)).toBe('wgsl-wasm');
     });
 
     it('override round-trips through localStorage', () => {
@@ -119,9 +158,9 @@ describe('demote tripwire', () => {
         setDevice('iphone');
         recordActiveBackend('webgpu');   // Seek engine loads record 'webgpu'
         expect(maybeDemoteOnCrash('crash-while-indexing-foreground')).toBe(true);
-        expect(resolveDevice()).toBe('wasm');
+        expect(resolveDevice(true)).toBe('wasm');
         setBackendOverride('webgpu');    // explicit opt-in beats (and clears) it
-        expect(resolveDevice()).toBe('wgsl');
+        expect(resolveDevice(true)).toBe('wgsl');
     });
 
     it('a demoted iPad resolves to wasm on the auto path', () => {
@@ -129,14 +168,14 @@ describe('demote tripwire', () => {
         recordActiveBackend('webgpu');
         expect(maybeDemoteOnCrash('crash-while-indexing-foreground')).toBe(true);
         expect(isWebgpuDemoted()).toBe(true);
-        expect(resolveDevice()).toBe('wasm');
+        expect(resolveDevice(true)).toBe('wasm');
     });
 
     it('a demoted Android phone resolves to wasm on the auto path', () => {
         setDevice('android-phone');
         recordActiveBackend('webgpu');
         expect(maybeDemoteOnCrash('crash-while-indexing-foreground')).toBe(true);
-        expect(resolveDevice()).toBe('wasm');
+        expect(resolveDevice(true)).toBe('wasm');
     });
 
     it('does NOT demote desktop (auto path ignores the mobile-only flag)', () => {
@@ -146,7 +185,7 @@ describe('demote tripwire', () => {
         recordActiveBackend('webgpu');
         maybeDemoteOnCrash('crash-while-indexing-foreground');
         setDevice('desktop');
-        expect(resolveDevice()).toBe('wgsl');
+        expect(resolveDevice(true)).toBe('wgsl');
     });
 
     it('forcing WebGPU clears a sticky demote', () => {
@@ -163,7 +202,7 @@ describe('demote tripwire', () => {
         recordActiveBackend('webgpu');
         maybeDemoteOnCrash('crash-while-indexing-foreground');
         clearWebgpuDemoted();
-        expect(resolveDevice()).toBe('wgsl');
+        expect(resolveDevice(true)).toBe('wgsl');
     });
 });
 

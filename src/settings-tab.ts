@@ -24,6 +24,7 @@ import {
     type BackendChoice,
 } from './platform';
 import { enumerateDatePropertyNames } from './prop-types';
+import { ACTIVE_MODEL_SPEC } from './model-registry';
 
 // Design B: how long a resume may sit in the pre-embed reconcile before the row
 // shows "Resuming…". Below this, the resume goes straight to "Indexing…" — the
@@ -829,10 +830,11 @@ export class SeekSettingTab extends PluginSettingTab {
         const ms = this.modelStatus;
         const row = new Setting(containerEl).setName('Embedding model');
 
+        const sizeMB = ACTIVE_MODEL_SPEC.approxSizeMB;
         if (this.modelDownloading) {
             const desc = row.descEl;
             desc.createSpan({ cls: 'seek-spinner' });
-            desc.createSpan({ text: ' Downloading… (≈100 MB — keep Obsidian open)' });
+            desc.createSpan({ text: ` Downloading… (≈${sizeMB} MB — keep Obsidian open)` });
             return;
         }
 
@@ -868,7 +870,7 @@ export class SeekSettingTab extends PluginSettingTab {
                 row.addButton(b => b.setButtonText('Delete').setWarning().onClick(() => { this.modelDeleteConfirm = true; this.rerender(); }));
             }
         } else {
-            desc.createSpan({ text: 'Not downloaded · the first search fetches ≈100 MB.' });
+            desc.createSpan({ text: `Not downloaded · the first search fetches ≈${sizeMB} MB.` });
             row.addButton(b => b.setButtonText('Download now').setCta().onClick(() => this.downloadModel()));
         }
     }
@@ -889,9 +891,9 @@ export class SeekSettingTab extends PluginSettingTab {
         this.modelDeleting = true;
         this.rerender();
         void this.plugin.deleteModel().then(() => {
-            new Notice('Seek: embedding model deleted. The next search re-downloads it (≈100 MB).', 6000);
+            new Notice(`${this.plugin.manifest.name}: embedding model deleted. The next search re-downloads it (≈${ACTIVE_MODEL_SPEC.approxSizeMB} MB).`, 6000);
         }).catch((e) => {
-            new Notice(`Seek: model delete failed — ${e instanceof Error ? e.message : String(e)}`, 8000);
+            new Notice(`${this.plugin.manifest.name}: model delete failed — ${e instanceof Error ? e.message : String(e)}`, 8000);
         }).finally(() => {
             this.modelDeleting = false;
             this.modelStatus = null;

@@ -2,7 +2,8 @@
 // always knows what surface generated each run. Mirrors the iOS spike.
 
 import { Platform } from 'obsidian';
-import type { PlatformEntry, AdapterLimits } from './types';
+import type { PlatformEntry, AdapterLimits, RequestedDevice } from './types';
+import { ACTIVE_MODEL_SPEC } from './model-registry';
 
 // Single source of truth for the mobile-platform test. Used by the platform
 // probe and by the indexer's device-adaptive embed batch ceiling, so the two
@@ -106,14 +107,15 @@ function capabilityDefault(): GpuDefault {
 // path. 'wgsl' = Seek engine then the ORT ladder; 'wgsl-wasm' = Seek engine
 // then CPU; 'wasm' = CPU only. Force WebGPU is an explicit opt-in, so it beats
 // the demote and keeps the ORT WebGPU fallback even on iPhone.
-export function resolveDevice(): 'wgsl' | 'wgsl-wasm' | 'wasm' {
+export function resolveDevice(supportsWgsl: boolean = ACTIVE_MODEL_SPEC.supportsWgsl): RequestedDevice {
     const override = getBackendOverride();
     if (override === 'wasm') return 'wasm';
-    if (override === 'webgpu') return 'wgsl';
+    if (override === 'webgpu') return supportsWgsl ? 'wgsl' : 'auto';
     const base = capabilityDefault();
     if (base === 'wasm') return 'wasm';
     if (Platform.isMobile && isWebgpuDemoted()) return 'wasm';
-    return base === 'gpu' ? 'wgsl' : 'wgsl-wasm';
+    if (supportsWgsl) return base === 'gpu' ? 'wgsl' : 'wgsl-wasm';
+    return base === 'gpu' ? 'auto' : 'wasm';
 }
 
 // Boot-time tripwire. Demote (sticky, per-device) only when a MOBILE device was
