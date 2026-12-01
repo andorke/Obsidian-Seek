@@ -79,4 +79,35 @@ describe('binaryCandidatesAsync — fallback resolves the identical synchronous 
         expect(got).toEqual(binaryCandidates(q, packed, n, BPV, 100, mask));
         w.dispose();
     });
+
+    it('unions single-pass priority extraMask candidates past global topN without duplicating primary hits', async () => {
+        // Construct packed vectors: index 0 has strong similarity, indices 1..9 have weak similarity,
+        // indices 10..29 all share the query's direction except we restrict extraMask to index 1 and 0.
+        const n = 30;
+        const bufs: Uint8Array[] = [];
+        const q = new Float32Array(DIM).fill(1);
+        const opp = new Float32Array(DIM).fill(-1);
+        const mid = new Float32Array(DIM).fill(-1);
+        for (let d = 0; d < DIM / 2 + 10; d++) mid[d] = 1; // positive > negative -> beats opp, loses to q
+        for (let i = 0; i < n; i++) {
+            // Indices 0..9 match q strongly, 10..19 medium, 20..29 opposite — EXCEPT let topN=5 only catch 0..4,
+            // while index 25 is boosted via extraMask so it must appear even though it lost to 0..19!
+            if (i < 5) bufs.push(packSignBits(q));
+            else if (i < 25) bufs.push(packSignBits(mid));
+            else bufs.push(packSignBits(opp));
+        }
+        const packed = concatPacked(bufs, BPV);
+        const mask = Array.from({ length: n }, () => true);
+        // Primary candidate pool top-5 selects only indices 0..4. Index 0 and 25 are in extraMask.
+        const extraMask = mask.map((_, i) => i === 0 || i === 25);
+        // Simulate worker round-trip via Uint8Array on extraMask too.
+        const extraU8 = Uint8Array.from(extraMask, b => (b ? 1 : 0));
+        const roundTripped = Array.from(extraU8, b => b === 1);
+
+        const sync = binaryCandidates(q, packed, n, BPV, 5, mask, roundTripped, 3);
+        const asyncGot = await binaryCandidatesAsync(null, 1, q, packed, n, BPV, 5, mask, extraMask, 3);
+        expect(sync).toEqual(asyncGot);
+        expect(sync).toHaveLength(6); // 0..4 + 25 (index 0 was not duplicated)
+        expect(sync).toContain(25);
+    });
 });

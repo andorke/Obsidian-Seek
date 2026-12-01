@@ -30,7 +30,8 @@ import { embedInput, type TokenBudgetResult } from './token-budget';
 import { packChunks } from './small-note';
 import { concatPacked, topNIndices, packSignBits } from './binary';
 import { selectTopNIndices } from './select';
-import { poolCaps, POOL_FLOORS } from './pool';
+import { poolCaps, priorityPoolCaps, POOL_FLOORS } from './pool';
+import { buildBoostCandidateMask } from './folder-priority';
 import { BinaryScorerWorker, binaryCandidatesAsync } from './binary-scorer';
 import { quantizeInt8, dequantizeInt8, type QuantVec } from './quant';
 import { VecReservoir, denseBgStats, calibratedConfidence, BG_RESERVOIR, MIN_BG_SAMPLE } from './dense-stats';
@@ -3667,10 +3668,14 @@ export class SearchOrchestrator {
         // main-thread BM25 + recency work below; awaited just before the union.
         // binaryCandidatesAsync resolves to the IDENTICAL indices the synchronous
         // path would (the shared binaryCandidates), via the worker or its fallback.
+        const boostMask = buildBoostCandidateMask(orderedChunks, mask, this.settings.folderPriorities);
+        const pCaps = boostMask ? priorityPoolCaps(caps) : null;
+
         const binaryStart = performance.now();
         const binaryPromise = binaryCandidatesAsync(
             this.binaryWorker, frameGen, queryVec, activePacked,
             orderedChunks.length, bytesPerVec, caps.binary, mask ?? null,
+            boostMask, pCaps?.binary ?? 0,
         );
 
         // ---- S1b: BM25 candidate-gen (cached) ---------------------------
@@ -3761,6 +3766,7 @@ export class SearchOrchestrator {
             }),
         });
         const bm25TopIdx = topNIndices(bm25Scores, caps.bm25, mask);
+        const boostBm25Idx = boostMask && pCaps ? topNIndices(bm25Scores, pCaps.bm25, boostMask) : [];
         const bm25Ms = performance.now() - bm25Start;
 
         // ---- S1c: recency candidate-gen ---------------------------------
@@ -3787,6 +3793,7 @@ export class SearchOrchestrator {
         for (const i of binaryTopIdx) unionSet.add(i);
         const binaryCount = unionSet.size;
         for (const i of bm25TopIdx) unionSet.add(i);
+        for (const i of boostBm25Idx) unionSet.add(i);
         const bm25Count = unionSet.size - binaryCount;
         for (const i of recencyTopIdx) unionSet.add(i);
         const recencyCount = unionSet.size - binaryCount - bm25Count;

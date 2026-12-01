@@ -9,6 +9,7 @@ import {
     collectVaultFolders,
     buildBoostCandidateMask,
 } from './folder-priority';
+import { priorityPoolCaps } from './pool';
 import type { FolderPriorityRule } from './types';
 
 describe('normalizeFolderPrefix', () => {
@@ -141,5 +142,10 @@ describe('buildBoostCandidateMask', () => {
         expect(buildBoostCandidateMask([{ note_path: 'UNSORTED WORK/a.md' }], null, [
             { path: 'UNSORTED WORK', level: 'demote' },
         ])).toBeNull();
+    });
+
+    it('bounds Stage-1 priority recall caps under active pool caps', () => {
+        expect(priorityPoolCaps({ binary: 200, bm25: 100, recency: 50 })).toEqual({ binary: 100, bm25: 60 });
+        expect(priorityPoolCaps({ binary: 40, bm25: 30, recency: 50 })).toEqual({ binary: 40, bm25: 30 });
     });
 });

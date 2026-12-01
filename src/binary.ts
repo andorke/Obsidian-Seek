@@ -212,6 +212,20 @@ export function binaryCandidates(
     bytesPerVec: number,
     topN: number,
     mask: boolean[] | null,
+    extraMask: boolean[] | null = null,
+    extraTopN = 0,
 ): number[] {
-    return topNIndices(scoreAsymmetric(queryVec, packed, n, bytesPerVec), topN, mask);
+    const scores = scoreAsymmetric(queryVec, packed, n, bytesPerVec);
+    const primary = topNIndices(scores, topN, mask);
+    if (!extraMask || extraTopN <= 0) return primary;
+    const extra = topNIndices(scores, extraTopN, extraMask);
+    if (extra.length === 0) return primary;
+    const seen = new Set(primary);
+    for (const idx of extra) {
+        if (!seen.has(idx)) {
+            seen.add(idx);
+            primary.push(idx);
+        }
+    }
+    return primary;
 }

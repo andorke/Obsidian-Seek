@@ -94,6 +94,7 @@ export class BinaryScorerWorker {
     score(
         generation: number, queryVec: Float32Array, packed: Uint8Array,
         n: number, bytesPerVec: number, topN: number, mask: boolean[] | null,
+        extraMask: boolean[] | null = null, extraTopN = 0,
     ): Promise<number[] | null> {
         if (this.dead || !this.worker) return Promise.resolve(null);
         try {
@@ -105,17 +106,21 @@ export class BinaryScorerWorker {
             }
             const queryId = ++this.seq;
             const maskU8 = mask ? Uint8Array.from(mask, b => (b ? 1 : 0)) : null;
+            const extraMaskU8 = extraMask ? Uint8Array.from(extraMask, b => (b ? 1 : 0)) : null;
             const p = new Promise<number[] | null>(resolve => {
                 this.pending.set(queryId, resolve);
                 window.setTimeout(() => {
                     if (this.pending.delete(queryId)) resolve(null);
                 }, WORKER_TIMEOUT_MS);
             });
+            const transfers: Transferable[] = [];
+            if (maskU8) transfers.push(maskU8.buffer);
+            if (extraMaskU8) transfers.push(extraMaskU8.buffer);
             // queryVec is COPIED (do NOT transfer — it's the embedder's cached
-            // vector, reused across queries). maskU8 we just built, so transfer it.
+            // vector, reused across queries). maskU8/extraMaskU8 we just built, so transfer them.
             this.worker.postMessage(
-                { type: 'score', queryId, generation, queryVec, topN, mask: maskU8 },
-                maskU8 ? [maskU8.buffer] : [],
+                { type: 'score', queryId, generation, queryVec, topN, mask: maskU8, extraMask: extraMaskU8, extraTopN },
+                transfers,
             );
             return p;
         } catch {
@@ -134,9 +139,10 @@ export function binaryCandidatesAsync(
     worker: BinaryScorerWorker | null,
     generation: number, queryVec: Float32Array, packed: Uint8Array,
     n: number, bytesPerVec: number, topN: number, mask: boolean[] | null,
+    extraMask: boolean[] | null = null, extraTopN = 0,
 ): Promise<number[]> {
-    const sync = (): number[] => binaryCandidates(queryVec, packed, n, bytesPerVec, topN, mask);
+    const sync = (): number[] => binaryCandidates(queryVec, packed, n, bytesPerVec, topN, mask, extraMask, extraTopN);
     if (!worker || !worker.enabled) return Promise.resolve(sync());
-    return worker.score(generation, queryVec, packed, n, bytesPerVec, topN, mask)
+    return worker.score(generation, queryVec, packed, n, bytesPerVec, topN, mask, extraMask, extraTopN)
         .then(idx => idx ?? sync());
 }

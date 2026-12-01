@@ -45,6 +45,8 @@ interface WorkerInMsg {
     queryVec?: Float32Array;
     topN?: number;
     mask?: Uint8Array | null;
+    extraMask?: Uint8Array | null;
+    extraTopN?: number;
 }
 
 ctx.onmessage = (e: MessageEvent) => {
@@ -67,8 +69,11 @@ ctx.onmessage = (e: MessageEvent) => {
         }
         const maskU8 = msg.mask as Uint8Array | null;
         const mask = maskU8 ? Array.from(maskU8, (b: number) => b === 1) : null;
+        const extraMaskU8 = (msg.extraMask as Uint8Array | null | undefined) ?? null;
+        const extraMask = extraMaskU8 ? Array.from(extraMaskU8, (b: number) => b === 1) : null;
+        const extraTopN = typeof msg.extraTopN === 'number' ? msg.extraTopN : 0;
         const indices = binaryCandidates(
-            msg.queryVec as Float32Array, packed, n, bytesPerVec, msg.topN as number, mask,
+            msg.queryVec as Float32Array, packed, n, bytesPerVec, msg.topN as number, mask, extraMask, extraTopN,
         );
         ctx.postMessage({ type: 'result', queryId, indices });
     }

@@ -39,11 +39,20 @@ export const POOL_ANCHOR_N = 5000;
 
 export const POOL_FLOORS = { binary: 200, bm25: 100, recency: 50 } as const;
 export const POOL_CEILINGS = { binary: 800, bm25: 400 } as const;
+export const PRIORITY_POOL_CAPS = { binary: 100, bm25: 60 } as const;
 
 export interface PoolCaps {
     binary: number;
     bm25: number;
     recency: number;
+}
+
+/** Caps for extra Stage-1 candidate rescue within positive-priority folders. */
+export function priorityPoolCaps(caps: PoolCaps): { binary: number; bm25: number } {
+    return {
+        binary: Math.min(PRIORITY_POOL_CAPS.binary, caps.binary),
+        bm25: Math.min(PRIORITY_POOL_CAPS.bm25, caps.bm25),
+    };
 }
 
 // √N-anchored cap, clamped to [floor, ceil]. At or below the anchor the
