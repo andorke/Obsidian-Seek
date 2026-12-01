@@ -2128,6 +2128,7 @@ export default class SeekPlugin extends Plugin {
                 (info) => this.emitSeekOpen(info),
                 this.manifest.id,
                 this.manifest.name,
+                () => this.saveSettings(),
             ).open();
         } catch (e) {
             // Synchronous failure path (rare — only if the Modal ctor or

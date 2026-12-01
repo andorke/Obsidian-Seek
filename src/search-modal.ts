@@ -10,9 +10,10 @@
 
 import { App, Modal, Notice, Platform, TFile, MarkdownView, MarkdownRenderer, Component, setIcon } from 'obsidian';
 import type { ScoredChunk, SearchEntry, ClickEntry, SeekSettings, OpenMethod } from './types';
+import { MATCH_STRENGTH_MIN_NOTES, STRATEGY_VALUE, strategyOf, nextStrategy } from './types';
 import type { RecentSearches } from './recents';
 import { nextRecentIndex } from './recents';
-import { MATCH_STRENGTH_MIN_NOTES } from './types';
+import { isPhoneModal, formatMatchBadgePercent } from './mobile-ui';
 import type { SearchOrchestrator } from './search';
 import type { SeekLogger } from './logger';
 import { ENGLISH_STOPWORDS } from './bm25';
@@ -190,9 +191,11 @@ export interface ModelStatus {
 interface SeekResultRow {
     el: HTMLElement;
     titleEl: HTMLElement;
+    badgeEl: HTMLElement;
     breadcrumbEl: HTMLElement;
     snippetEl: HTMLElement;
     metaEl: HTMLElement;
+    linkBtn: HTMLButtonElement;
     scoreEl: HTMLElement;
     keycapEl: HTMLElement;
     data: ScoredChunk;
@@ -377,6 +380,8 @@ export class SeekSearchModal extends Modal {
     // Teardown for the mobile visualViewport listeners (keyboard-aware sizing).
     // Null on desktop / when visualViewport is unavailable.
     private detachViewport: (() => void) | null = null;
+    private sheetStateEl: HTMLElement | null = null;
+    private strategyChipEl: HTMLButtonElement | null = null;
 
     // Fires (active) on open + each keystroke and (inactive) on query-settle +
     // close. The plugin uses it to pause/trigger the catch-up drain so foreground
@@ -424,6 +429,7 @@ export class SeekSearchModal extends Modal {
         private onResultOpen?: (info: ResultOpenInfo) => void,
         private pluginId = 'seek',
         private pluginName = 'Seek',
+        private onSaveSettings?: () => Promise<void> | void,
     ) {
         super(app);
         this.orchestrator = orchestrator;
@@ -459,11 +465,15 @@ export class SeekSearchModal extends Modal {
         // width back to a centred reading column (see styles.css). Same surface
         // distinction capabilityDefault() uses for the WebGPU allowlist.
         if (Platform.isTablet) this.modalEl.addClass('seek-tablet');
+        const isPhone = isPhoneModal(Platform.isMobile, Platform.isTablet);
+        if (isPhone) this.containerEl.addClass('seek-mobile-sheet');
         // Activate the component now so MarkdownRenderer can register snippet
         // child-renderers against a loaded parent.
         this.markdownComponent.load();
         const { contentEl } = this;
         contentEl.empty();
+
+        if (isPhone) this.buildSheetHeader(contentEl);
 
         // Build the suggestion dictionaries once (one in-memory cache pass) and
         // the tag set used to flag non-binding `tag:` pills.
@@ -503,6 +513,8 @@ export class SeekSearchModal extends Modal {
         this.resultsEl = contentEl.createDiv({ cls: 'seek-results' });
         this.renderEmpty();
 
+        if (isPhone) this.buildMobileChips(contentEl);
+
         // Mobile-only wiring: keyboard-aware modal height + touch-to-dismiss.
         if (Platform.isMobile) this.setupMobile();
 
@@ -528,10 +540,20 @@ export class SeekSearchModal extends Modal {
                 if (this.closed) return;
                 this.modelReady = true;
                 this.field?.setModelReady(true);
+                if (this.sheetStateEl) {
+                    this.sheetStateEl.setText('Ready');
+                    this.sheetStateEl.removeClass('is-error');
+                    this.sheetStateEl.addClass('is-ready');
+                }
                 if (!this.lastQuery.trim()) this.renderEmpty();
             }).catch(err => {
                 if (this.closed) return;
                 this.modelLoadError = err instanceof Error ? err : new Error(String(err));
+                if (this.sheetStateEl) {
+                    this.sheetStateEl.setText('Model error');
+                    this.sheetStateEl.removeClass('is-ready');
+                    this.sheetStateEl.addClass('is-error');
+                }
                 // Leave the glyph dimmed — it honestly reflects "never loaded";
                 // the failure itself is surfaced as status text / a Notice.
                 if (!this.lastQuery.trim()) {
@@ -603,7 +625,63 @@ export class SeekSearchModal extends Modal {
         // stray renderIndexBanner call can never touch an orphaned node. (The banner is a
         // pure signpost now; it's only painted in onOpen, so this is belt-and-suspenders.)
         this.bannerSlot = null;
+        this.sheetStateEl = null;
+        this.strategyChipEl = null;
+        this.containerEl.removeClass('seek-mobile-sheet');
+        this.modalEl.removeClass('has-results', 'has-recents');
         this.contentEl.empty();
+    }
+
+    private buildSheetHeader(parent: HTMLElement): void {
+        const head = parent.createDiv({ cls: 'seek-sheet-head' });
+        const handle = head.createDiv({ cls: 'seek-sheet-handle' });
+        handle.addEventListener('click', () => this.close());
+        const bar = head.createDiv({ cls: 'seek-sheet-bar' });
+        bar.createSpan({ cls: 'seek-sheet-title', text: this.pluginName });
+        this.sheetStateEl = bar.createSpan({
+            cls: this.modelReady ? 'seek-sheet-state is-ready' : 'seek-sheet-state',
+            text: this.modelReady ? 'Ready' : 'Loading model…',
+        });
+    }
+
+    private buildMobileChips(parent: HTMLElement): void {
+        const row = parent.createDiv({ cls: 'seek-mobile-chips' });
+        const addFilterChip = (label: string, opToken: string) => {
+            const btn = row.createEl('button', {
+                cls: 'seek-chip',
+                text: label,
+                attr: { type: 'button' },
+            });
+            btn.addEventListener('mousedown', e => e.preventDefault());
+            btn.addEventListener('click', () => this.field?.triggerOperator(opToken));
+        };
+        addFilterChip('#tag', '#');
+        addFilterChip('folder/', 'path:');
+        if (this.settings.recencyEpsilon > 0) addFilterChip('after:', 'after:');
+
+        this.strategyChipEl = row.createEl('button', {
+            cls: 'seek-chip seek-chip-mode',
+            attr: { type: 'button' },
+        });
+        this.strategyChipEl.addEventListener('mousedown', e => e.preventDefault());
+        this.strategyChipEl.addEventListener('click', () => this.toggleSearchStrategy());
+        this.syncStrategyChip();
+    }
+
+    private syncStrategyChip(): void {
+        if (!this.strategyChipEl) return;
+        const keyword = strategyOf(this.settings.denseWeight) === 'keyword';
+        this.strategyChipEl.setText(keyword ? 'Mode: Keyword' : 'Mode: Balanced');
+        this.strategyChipEl.toggleClass('is-active', keyword);
+    }
+
+    /** Cycles Balanced <-> Keyword strategy, saves settings, and reruns active query. */
+    toggleSearchStrategy(): void {
+        const next = nextStrategy(this.settings.denseWeight);
+        this.settings.denseWeight = STRATEGY_VALUE[next];
+        this.syncStrategyChip();
+        void Promise.resolve(this.onSaveSettings?.()).catch(() => {});
+        if (this.lastQuery.trim()) this.scheduleSearch(this.lastQuery, true);
     }
 
     // Mobile-only behaviour, wired once on open. Two problems desktop never has:
@@ -842,6 +920,7 @@ export class SeekSearchModal extends Modal {
     // is nothing to backfill, the list simply gets shorter.
     private renderRecents(): void {
         const items = this.recents?.list() ?? [];
+        this.modalEl.toggleClass('has-recents', items.length > 0 && !this.indexEmpty);
         if (!this.resultsEl || items.length === 0) return;
         const box = this.resultsEl.createDiv({ cls: 'seek-recents' });
         items.forEach((q, i) => {
@@ -983,6 +1062,7 @@ export class SeekSearchModal extends Modal {
     private clearRows(): void {
         this.rows = [];
         this.shownCount = 0;
+        this.modalEl.removeClass('has-results', 'has-recents');
         // Drop the recents keyboard model too — empty() below detaches those rows,
         // and every non-resting render (skeleton/status/no-index) routes through
         // here, so this is the one place that guarantees the ↑/↓ handlers never act
@@ -1049,6 +1129,9 @@ export class SeekSearchModal extends Modal {
         // Drop a status/empty placeholder (coming from a cold search) without
         // disturbing real rows we may be about to reuse.
         container.querySelectorAll(':scope > .seek-empty').forEach(el => el.remove());
+
+        this.modalEl.addClass('has-results');
+        this.modalEl.removeClass('has-recents');
 
         // Only the first page is painted now; the rest reveal on scroll. Rows are
         // reused in place by index, so re-running a query that still has ≥PAGE_SIZE
@@ -1131,16 +1214,30 @@ export class SeekSearchModal extends Modal {
 
         const el = this.resultsEl!.createDiv({ cls: 'seek-result' });
         const top = el.createDiv({ cls: 'seek-result-top' });
+        const titleEl = top.createDiv({ cls: 'seek-result-title' });
+        const badgeEl = top.createSpan({ cls: 'seek-result-badge' });
+        badgeEl.hide();
+        const breadcrumbEl = el.createDiv({ cls: 'seek-result-path' });
+        const snippetEl = el.createDiv({ cls: 'seek-result-snippet' });
+        const foot = el.createDiv({ cls: 'seek-result-foot' });
+        const metaEl = foot.createDiv({ cls: 'seek-result-meta' });
+        const linkBtn = foot.createEl('button', {
+            cls: 'seek-result-linkbtn',
+            text: '[[Link]]',
+            attr: { type: 'button', 'aria-label': 'Insert wikilink' },
+        });
         const row: SeekResultRow = {
             el,
-            titleEl: top.createDiv({ cls: 'seek-result-title' }),
+            titleEl,
+            badgeEl,
             // Breadcrumb is parented to `el` (not `top`) so it drops onto its own
             // line below the title instead of competing for the title's horizontal
             // space and forcing a truncating ellipsis. Created after `top` → sits
             // directly under the title, above the snippet.
-            breadcrumbEl: el.createDiv({ cls: 'seek-result-path' }),
-            snippetEl: el.createDiv({ cls: 'seek-result-snippet' }),
-            metaEl: el.createDiv({ cls: 'seek-result-meta' }),
+            breadcrumbEl,
+            snippetEl,
+            metaEl,
+            linkBtn,
             scoreEl: el.createDiv({ cls: 'seek-result-score' }),
             keycapEl: el.createEl('kbd', { cls: 'seek-result-kbd', text: '↵' }),
             data: null as unknown as ScoredChunk,
@@ -1148,6 +1245,10 @@ export class SeekSearchModal extends Modal {
             lastSnippet: '\0', // sentinel ≠ any real snippet so first apply renders
             lastCrumb: '\0',   // same sentinel for the breadcrumb
         };
+        linkBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            this.insertResultLink(row.data);
+        });
         el.addEventListener('click', e => {
             if ((e.target as HTMLElement).closest('a')) return;
             // Shift+click inserts a wiki link to THIS row (the pointer twin of
@@ -1236,6 +1337,15 @@ export class SeekSearchModal extends Modal {
         // calibrate (the settings toggle is disabled there too). strength == null
         // means the corpus isn't calibrated yet → hide the line, no rank fallback.
         const scoresMeaningful = this.app.vault.getMarkdownFiles().length >= MATCH_STRENGTH_MIN_NOTES;
+        const badgeText = isPhoneModal(Platform.isMobile, Platform.isTablet)
+            ? formatMatchBadgePercent(strength, hasTextQuery, scoresMeaningful)
+            : null;
+        if (badgeText !== null) {
+            if (row.badgeEl.textContent !== badgeText) row.badgeEl.setText(badgeText);
+            row.badgeEl.show();
+        } else {
+            row.badgeEl.hide();
+        }
         if (this.settings.showScores && scoresMeaningful && hasTextQuery && strength != null) {
             // Title shown as a normalized [0,1] match strength (1 = full known-item
             // title match), mirroring how recency renders its raw signal rather than
