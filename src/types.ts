@@ -620,6 +620,9 @@ export interface SeekSettings {
     // A data.json without the key is treated as rev 1 (pre-bound).
     settingsRev: number;
 
+    // Persisted search-time folder boosts/demotes (applied per query, no reindex).
+    folderPriorities: FolderPriorityRule[];
+
     // Debug-only model override (testing arbitrary HF repos before promoting one
     // into model-registry.ts). Both optional + absent by default, so no migration
     // / settingsRev bump is needed (Object.assign backfills them as undefined).
@@ -628,6 +631,51 @@ export interface SeekSettings {
     // switching it routes to a full reindex exactly like a real model swap.
     modelRepoOverride?: string;
     modelRevisionOverride?: string;
+}
+
+export type FolderPriorityLevel = 'demote' | 'low' | 'medium' | 'high';
+
+export interface FolderPriorityRule {
+    path: string;
+    level: FolderPriorityLevel;
+}
+
+export const FOLDER_PRIORITY_BOOST: Record<FolderPriorityLevel, number> = {
+    demote: -0.12,
+    low: 0.06,
+    medium: 0.12,
+    high: 0.25,
+};
+
+/** Normalizes a vault folder prefix: forwards slashes, trimmed edges, '' for vault root. */
+export function normalizeFolderPrefix(rawPath: string): string {
+    return rawPath
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/^\/+|\/+$/g, '')
+        .replace(/\/{2,}/g, '/');
+}
+
+function isPriorityLevel(v: unknown): v is FolderPriorityLevel {
+    return v === 'demote' || v === 'low' || v === 'medium' || v === 'high';
+}
+
+/** Filters malformed persisted entries, normalizes paths, and deduplicates case-insensitively. */
+export function sanitizeFolderPriorities(raw: unknown): FolderPriorityRule[] {
+    if (!Array.isArray(raw)) return [];
+    const byKey = new Map<string, FolderPriorityRule>();
+    for (const item of raw) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as { path?: unknown; level?: unknown };
+        if (typeof rec.path !== 'string' || !isPriorityLevel(rec.level)) continue;
+        const path = normalizeFolderPrefix(rec.path);
+        if (!path) continue;
+        const key = path.toLowerCase();
+        // Re-insert so later duplicate entries keep both their value and last position.
+        byKey.delete(key);
+        byKey.set(key, { path, level: rec.level });
+    }
+    return Array.from(byKey.values());
 }
 
 // Vault-global definition of "recent" — see SeekSettings.recencyKey above and
@@ -670,6 +718,7 @@ export const DEFAULT_SETTINGS: SeekSettings = {
     searchEventRelay: false,   // OFF (hidden): workspace-event relay for a companion logger plugin; set true in data.json to enable — see field comment
     sidecarEnabled: true,      // ON (hidden) per the 2026-06-19 ratification; vault-file index persistence for iOS-eviction survival + cross-device sync; only Index location stays user-facing; seeds on next reindex — see field comment
     sidecarIndexLocation: 'config', // hidden literal '.obsidian/plugins/seek/index'; 'visible' = vault-root 'Seek Index/' for split-config Obsidian Sync; see field comment
+    folderPriorities: [],
     settingsRev: 13,           // current schema rev; bump alongside a migration in main.ts onload (rev 13 = 2026-11-12 Balanced dropdown 0.80 → 0.85 repair)
 };
 
@@ -804,6 +853,9 @@ export function migrateSettings(raw: Partial<SeekSettings>): Partial<SeekSetting
     // body= k1=). Drop any persisted copy so a stale hand-tuned value can't linger
     // invisibly in data.json. Unconditional and idempotent, so no rev of its own.
     for (const k of LEGACY_BM25F_KNOB_KEYS) delete (raw as Record<string, unknown>)[k];
+    if ('folderPriorities' in raw) {
+        raw.folderPriorities = sanitizeFolderPriorities(raw.folderPriorities);
+    }
     // Never DOWNGRADE the stamp: a data.json synced from a device running a newer
     // Seek (rev 14+) must keep its rev, or this older build stamps it back to 13 and
     // the newer device re-runs its migrations on next load (conditional default
@@ -834,6 +886,8 @@ export interface ScoredChunk extends Chunk {
         // search telemetry so the gate's LO/HI thresholds can be set from real
         // numbers per embedding model rather than guessed.
         denseRaw: number;
+        // Applied search-time directory priority scalar, present only when non-zero.
+        folder_boost?: number;
         // Display-only confidence in [0,1]: denseRaw expressed relative to the
         // corpus dense-cosine background (dense-stats.ts calibratedConfidence).
         // Present only when the index carries bg stats (a full reindex on the

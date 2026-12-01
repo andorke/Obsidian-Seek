@@ -373,4 +373,19 @@ describe('migrateSettings — rev 13 + BM25F knob key removal', () => {
         expect(s.settingsRev).toBe(13);
         expect(migrateSettings(raw)).toEqual(raw);   // second pass: no-op
     });
+
+    it('sanitizes invalid or duplicate persisted folderPriorities safely while keeping empty default untouched', () => {
+        const raw = {
+            settingsRev: 13,
+            folderPriorities: [
+                null,
+                { path: '/ZETTELKASTEN/BRAIN/', level: 'high' },
+                { path: 'bad', level: 'super' },
+                { path: 'zettelkasten/brain', level: 'medium' },
+            ],
+        } as unknown as Partial<SeekSettings>;
+        const s = Object.assign({}, DEFAULT_SETTINGS, migrateSettings(raw)) as SeekSettings;
+        expect(s.folderPriorities).toEqual([{ path: 'zettelkasten/brain', level: 'medium' }]);
+        expect(DEFAULT_SETTINGS.folderPriorities).toEqual([]);
+    });
 });
