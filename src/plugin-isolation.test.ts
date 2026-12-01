@@ -182,4 +182,19 @@ describe('co-installation isolation (seek-gemma vs upstream seek)', () => {
         expect(sheetContentMatch![1]).not.toContain('min-height: 0');
         expect(md3Section).toContain('.modal-container.seek-mobile-sheet .modal.seek-modal.seek-mobile:not(.seek-tablet) .modal-content.seek-sugg-open');
     });
+
+    it('Folder priorities settings UI styles exist for desktop and mobile without hardcoded hex colors', () => {
+        const css = fs.readFileSync(path.join(process.cwd(), 'styles.css'), 'utf8');
+        const fpMarker = '/* ---- Relevance: folder priorities ---- */';
+        const fpIdx = css.indexOf(fpMarker);
+        expect(fpIdx).toBeGreaterThan(-1);
+        const fpEnd = css.indexOf('/* =', fpIdx);
+        const fpDesktopSection = fpEnd > -1 ? css.slice(fpIdx, fpEnd) : css.slice(fpIdx);
+        expect(fpDesktopSection).toContain('.seek-settings .seek-fp-box');
+        expect(fpDesktopSection).toContain('.seek-settings .seek-fp-picker');
+        expect(fpDesktopSection).toContain('.seek-settings .seek-fp-row');
+        expect(fpDesktopSection).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+
+        expect(css).toContain('.is-phone .seek-settings .seek-fp-row');
+    });
 });

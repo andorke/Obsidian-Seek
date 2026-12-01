@@ -17,8 +17,15 @@
 import { App, PluginSettingTab, Setting, Notice, setIcon } from 'obsidian';
 import type SeekPlugin from './main';
 import type { IndexStats, ModelStatus } from './main';
-import type { AltOpenLocation, Device, SidecarIndexLocation } from './types';
+import type { AltOpenLocation, Device, SidecarIndexLocation, FolderPriorityLevel, FolderPriorityRule } from './types';
 import { DEFAULT_SETTINGS, MATCH_STRENGTH_MIN_NOTES, STRATEGY_VALUE, strategyOf } from './types';
+import {
+    collectVaultFolders,
+    upsertFolderPriority,
+    removeFolderPriority,
+    normalizeFolderPrefix,
+    type VaultFolderInfo,
+} from './folder-priority';
 import {
     getBackendOverride, setBackendOverride, isWebgpuDemoted, clearWebgpuDemoted,
     type BackendChoice,
@@ -89,7 +96,143 @@ function fmtStamp(iso: string): string {
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-// (The date-property picker enumerator moved to prop-types.ts, shared with the
+const FOLDER_LEVELS: ReadonlyArray<{ level: FolderPriorityLevel; label: string }> = [
+    { level: 'demote', label: 'Demote' },
+    { level: 'low', label: 'Low' },
+    { level: 'medium', label: 'Med' },
+    { level: 'high', label: 'High' },
+];
+
+export interface FolderPriorityUIOptions {
+    rules: readonly FolderPriorityRule[];
+    folders: readonly VaultFolderInfo[];
+    onChange: (next: FolderPriorityRule[]) => void;
+}
+
+/**
+ * Renders the searchable folder priority picker and rule rows into `parentEl`.
+ * Exported so unit tests exercise the real DOM handlers directly.
+ */
+export function renderFolderPrioritySection(parentEl: HTMLElement, opts: FolderPriorityUIOptions): void {
+    const box = parentEl.createDiv({ cls: 'seek-fp-box' });
+    const head = box.createDiv({ cls: 'seek-fp-head' });
+    head.createDiv({ cls: 'setting-item-name', text: 'Folder priorities' });
+    head.createDiv({
+        cls: 'setting-item-description',
+        text: 'Boost notes in key folders or demote drafts during text search. Nested folders use the most specific rule.',
+    });
+
+    const pickerWrap = box.createDiv({ cls: 'seek-fp-picker-wrap' });
+    const picker = pickerWrap.createDiv({ cls: 'seek-fp-picker' });
+    const input = picker.createEl('input', {
+        cls: 'seek-fp-input',
+        type: 'text',
+        placeholder: 'Filter or type folder path (e.g. ZETTELKASTEN/BRAIN)…',
+        attr: { 'aria-label': 'Folder path' },
+    }) as HTMLInputElement;
+    const addBtn = picker.createEl('button', {
+        cls: 'mod-cta seek-fp-add',
+        text: 'Add',
+        attr: { type: 'button' },
+    });
+
+    const suggEl = pickerWrap.createDiv({ cls: 'seek-fp-sugg' });
+    suggEl.hide();
+
+    const commitPath = (rawPath: string) => {
+        const norm = normalizeFolderPrefix(rawPath);
+        if (!norm) return;
+        suggEl.hide();
+        opts.onChange(upsertFolderPriority(opts.rules, norm, 'high'));
+    };
+
+    const existingKeys = new Set(opts.rules.map(r => normalizeFolderPrefix(r.path).toLowerCase()));
+    const countByKey = new Map<string, number>();
+    for (const f of opts.folders) {
+        countByKey.set(normalizeFolderPrefix(f.path).toLowerCase(), f.noteCount);
+    }
+
+    const renderSuggestions = () => {
+        suggEl.empty();
+        const q = normalizeFolderPrefix(input.value).toLowerCase();
+        const matches = opts.folders
+            .filter(f => !existingKeys.has(f.path.toLowerCase()))
+            .filter(f => !q || f.path.toLowerCase().includes(q))
+            .sort((a, b) => (q ? a.path.length - b.path.length : b.noteCount - a.noteCount) || a.path.localeCompare(b.path))
+            .slice(0, 8);
+        if (matches.length === 0) {
+            suggEl.hide();
+            return;
+        }
+        for (const f of matches) {
+            const btn = suggEl.createEl('button', {
+                cls: 'seek-fp-sugg-item',
+                attr: { type: 'button' },
+            });
+            btn.createSpan({ cls: 'seek-fp-sugg-path', text: f.path });
+            btn.createSpan({
+                cls: 'seek-fp-sugg-count',
+                text: `${f.noteCount.toLocaleString()} ${f.noteCount === 1 ? 'note' : 'notes'}`,
+            });
+            btn.addEventListener('mousedown', e => e.preventDefault());
+            btn.addEventListener('click', () => commitPath(f.path));
+        }
+        suggEl.show();
+    };
+
+    input.addEventListener('focus', renderSuggestions);
+    input.addEventListener('input', renderSuggestions);
+    input.addEventListener('blur', () => suggEl.hide());
+    input.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            commitPath(input.value);
+        } else if (e.key === 'Escape') {
+            suggEl.hide();
+        }
+    });
+    addBtn.addEventListener('click', () => commitPath(input.value));
+
+    const list = box.createDiv({ cls: 'seek-fp-list' });
+    if (opts.rules.length === 0) {
+        list.createDiv({
+            cls: 'seek-fp-empty',
+            text: 'All folders rank equally. Pick or type a folder above to boost or demote it.',
+        });
+        return;
+    }
+
+    for (const rule of opts.rules) {
+        const row = list.createDiv({ cls: 'seek-fp-row' });
+        const info = row.createDiv({ cls: 'seek-fp-info' });
+        info.createSpan({ cls: 'seek-fp-path', text: rule.path });
+        const cnt = countByKey.get(normalizeFolderPrefix(rule.path).toLowerCase());
+        const countLabel = cnt !== undefined
+            ? `${cnt.toLocaleString()} ${cnt === 1 ? 'note' : 'notes'}`
+            : 'custom path';
+        info.createSpan({ cls: 'seek-fp-count', text: countLabel });
+
+        const actions = row.createDiv({ cls: 'seek-fp-actions' });
+        const seg = actions.createDiv({ cls: 'seek-seg seek-fp-seg' });
+        for (const item of FOLDER_LEVELS) {
+            const b = seg.createEl('button', {
+                cls: 'seek-seg-opt' + (rule.level === item.level ? ' is-active' : ''),
+                text: item.label,
+                attr: { type: 'button' },
+            });
+            b.addEventListener('click', () => {
+                if (rule.level === item.level) return;
+                opts.onChange(upsertFolderPriority(opts.rules, rule.path, item.level));
+            });
+        }
+        const del = actions.createEl('button', {
+            cls: 'seek-fp-del',
+            text: '×',
+            attr: { type: 'button', 'aria-label': `Remove ${rule.path}` },
+        });
+        del.addEventListener('click', () => opts.onChange(removeFolderPriority(opts.rules, rule.path)));
+    }
+}
 // typed-value inline filters — see enumerateDatePropertyNames import above.)
 
 // ---- segmented (pill) stages ------------------------------------------------------
@@ -655,6 +798,8 @@ export class SeekSettingTab extends PluginSettingTab {
 
         containerEl.createDiv({ cls: 'seek-hint', text: 'Relevance changes apply to your next search.' });
 
+        this.renderFolderPriorities(containerEl);
+
         // Advanced disclosure
         const disc = containerEl.createDiv({ cls: 'seek-disclosure' });
         disc.createSpan({ cls: 'seek-disclosure-chev', text: this.advancedOpen ? '▾' : '▸' });
@@ -662,6 +807,20 @@ export class SeekSettingTab extends PluginSettingTab {
         disc.onclick = () => { this.advancedOpen = !this.advancedOpen; this.rerender(); };
 
         if (this.advancedOpen) this.renderAdvanced(containerEl);
+    }
+
+    private renderFolderPriorities(containerEl: HTMLElement): void {
+        renderFolderPrioritySection(containerEl, {
+            rules: this.s.folderPriorities ?? [],
+            folders: collectVaultFolders(this.app),
+            onChange: (next) => {
+                void (async () => {
+                    this.s.folderPriorities = next;
+                    await this.save();
+                    this.rerender();
+                })();
+            },
+        });
     }
 
     private renderPipeline(containerEl: HTMLElement): void {
@@ -693,6 +852,10 @@ export class SeekSettingTab extends PluginSettingTab {
         subLabel('recency', recStage);
         subs.createSpan({ text: ' · ' });
         subLabel('title', titleStage);
+        subs.createSpan({ text: ' · ' });
+        const rules = this.s.folderPriorities ?? [];
+        const folderStage: Stage = rules.length === 0 ? 'Off' : rules.some(r => r.level === 'high') ? 'High' : 'Default';
+        subLabel('folders', folderStage);
         arrow();
         box('Results');
     }
@@ -953,7 +1116,7 @@ export class SeekSettingTab extends PluginSettingTab {
                 .addButton(b => b.setButtonText('Reset settings').setWarning().onClick(async () => {
                     // Restore every persisted (synced) setting. Compute is per-device
                     // localStorage, not part of data.json, so it is deliberately untouched.
-                    Object.assign(this.s, DEFAULT_SETTINGS);
+                    Object.assign(this.s, { ...DEFAULT_SETTINGS, folderPriorities: [] });
                     await this.save();
                     this.resetConfirm = false;
                     new Notice('Seek: settings restored to defaults. Your index was not rebuilt.', 6000);
