@@ -18,7 +18,7 @@ import { App, PluginSettingTab, Setting, Notice, setIcon } from 'obsidian';
 import type SeekPlugin from './main';
 import type { IndexStats, ModelStatus } from './main';
 import type { AltOpenLocation, Device, SidecarIndexLocation } from './types';
-import { DEFAULT_SETTINGS, MATCH_STRENGTH_MIN_NOTES } from './types';
+import { DEFAULT_SETTINGS, MATCH_STRENGTH_MIN_NOTES, STRATEGY_VALUE, strategyOf } from './types';
 import {
     getBackendOverride, setBackendOverride, isWebgpuDemoted, clearWebgpuDemoted,
     type BackendChoice,
@@ -152,16 +152,6 @@ const RECENCY_VALUE: Record<Stage, { eps: number; hl: number }> = {
 function recencyStageOf(eps: number): Stage {
     if (eps <= 0) return 'Off';
     return Math.abs(eps - RECENCY_VALUE.Default.eps) <= Math.abs(eps - RECENCY_VALUE.High.eps) ? 'Default' : 'High';
-}
-
-// Search strategy: Balanced (the shipped default denseWeight) vs Keyword focused (0.3).
-// Concept-focused (0.9) was cut. Split at the midpoint so a legacy denseWeight still
-// resolves a side. Balanced reads DEFAULT_SETTINGS so it can't drift from the default
-// again (it was hard-coded 0.8 after rev 8 raised the default to 0.85; see rev 13).
-type Strategy = 'balanced' | 'keyword';
-const STRATEGY_VALUE: Record<Strategy, number> = { balanced: DEFAULT_SETTINGS.denseWeight, keyword: 0.3 };
-function strategyOf(denseWeight: number): Strategy {
-    return denseWeight <= 0.55 ? 'keyword' : 'balanced';
 }
 
 export function sidecarVisibleDirLabel(pluginName: string): string {

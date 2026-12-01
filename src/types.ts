@@ -673,6 +673,22 @@ export const DEFAULT_SETTINGS: SeekSettings = {
     settingsRev: 13,           // current schema rev; bump alongside a migration in main.ts onload (rev 13 = 2026-11-12 Balanced dropdown 0.80 → 0.85 repair)
 };
 
+export type SearchStrategy = 'balanced' | 'keyword';
+export const STRATEGY_VALUE: Record<SearchStrategy, number> = {
+    balanced: DEFAULT_SETTINGS.denseWeight,
+    keyword: 0.3,
+};
+
+/** Resolves a persisted denseWeight around the 0.55 midpoint to its strategy label. */
+export function strategyOf(denseWeight: number): SearchStrategy {
+    return denseWeight <= 0.55 ? 'keyword' : 'balanced';
+}
+
+/** Returns the opposite search strategy for one-tap mobile mode cycling. */
+export function nextStrategy(denseWeight: number): SearchStrategy {
+    return strategyOf(denseWeight) === 'keyword' ? 'balanced' : 'keyword';
+}
+
 // One-time settings migrations, keyed on the persisted settingsRev. Applied to the
 // raw data.json object BEFORE it is merged over DEFAULT_SETTINGS in main.ts onload —
 // without this, Object.assign(settings, DEFAULT_SETTINGS, raw) lets a stale persisted
