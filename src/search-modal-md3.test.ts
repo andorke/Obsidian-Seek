@@ -12,7 +12,7 @@ interface FakeNode {
     textContent: string;
     contentEditable: string;
     spellcheck: boolean;
-    style: Record<string, unknown> & { setProperty(k: string, v: string): void };
+    style: Record<string, unknown> & { setProperty(k: string, v: string): void; removeProperty(k: string): void };
     dataset: Record<string, string>;
     hidden: boolean;
     attrs: Record<string, string>;
@@ -58,6 +58,9 @@ function makeEl(tagName = 'div', cls?: string, text?: string): FakeNode {
         style: {
             setProperty(k: string, v: string) {
                 (this as Record<string, unknown>)[k] = v;
+            },
+            removeProperty(k: string) {
+                delete (this as Record<string, unknown>)[k];
             },
         },
         dataset: {},
@@ -122,18 +125,26 @@ function makeEl(tagName = 'div', cls?: string, text?: string): FakeNode {
             else node.hide();
         },
         focus() {
-            (globalThis as Record<string, unknown>).__fakeFocused = node;
+            const g = globalThis as Record<string, unknown>;
+            const prev = g.__fakeFocused as FakeNode | null | undefined;
+            if (prev === node) return;
+            g.__fakeFocused = node;
+            for (const fn of node.listeners['focus'] ?? []) fn({ target: node });
         },
         blur() {
-            if ((globalThis as Record<string, unknown>).__fakeFocused === node) {
-                (globalThis as Record<string, unknown>).__fakeFocused = null;
+            const g = globalThis as Record<string, unknown>;
+            if (g.__fakeFocused === node) {
+                g.__fakeFocused = null;
+                for (const fn of node.listeners['blur'] ?? []) fn({ target: node });
             }
         },
         closest(selector) {
-            const target = selector.replace(/^\./, '');
+            const isClass = selector.startsWith('.');
+            const clsTarget = selector.slice(1);
+            const tagTarget = selector.toUpperCase();
             let cur: FakeNode | null = node;
             while (cur) {
-                if (cur.classList.has(target)) return cur;
+                if (isClass ? cur.classList.has(clsTarget) : cur.tagName === tagTarget) return cur;
                 cur = cur.parentElement;
             }
             return null;
@@ -161,8 +172,17 @@ function makeEl(tagName = 'div', cls?: string, text?: string): FakeNode {
             node.listeners[ev].push(fn);
         },
         click() {
-            const ev = { target: node, stopPropagation: vi.fn(), preventDefault: vi.fn() };
-            for (const fn of node.listeners['click'] ?? []) fn(ev);
+            let stopped = false;
+            const ev = {
+                target: node,
+                stopPropagation: vi.fn(() => { stopped = true; }),
+                preventDefault: vi.fn(),
+            };
+            let cur: FakeNode | null = node;
+            while (cur && !stopped) {
+                for (const fn of cur.listeners['click'] ?? []) fn(ev);
+                cur = cur.parentElement;
+            }
         },
         insertBefore(child, ref) {
             child.parentElement = node;
@@ -212,6 +232,7 @@ function makeResultChunk(notePath: string, title = 'Note Title'): ScoredChunk {
 
 function installFakeDomGlobals() {
     const g = globalThis as unknown as Record<string, unknown>;
+    g.__fakeFocused = null;
     g.createSpan = (opts?: { cls?: string; text?: string }) => makeEl('span', opts?.cls, opts?.text);
     g.activeDocument = {
         get activeElement() {
@@ -430,18 +451,109 @@ describe('SeekSearchModal MD3 Bottom Sheet behavior', () => {
         expect(insertSpy).toHaveBeenCalledTimes(1);
         expect(openSpy).not.toHaveBeenCalled();
 
+        // Clicking elsewhere inside the card must bubble to openResult (verifying linkBtn stopped propagation)
+        const titleEl = m.contentEl.querySelector('.seek-result-title');
+        expect(titleEl).not.toBeNull();
+        titleEl!.click();
+        expect(openSpy).toHaveBeenCalledTimes(1);
+
         // Filter-only query (#work -> cleanedQuery='') must hide confidence badge
         await (modal as unknown as { runSearch(q: string): Promise<void> }).runSearch('#work');
         expect(m.contentEl.querySelector('.seek-result-badge')!.hidden).toBe(true);
         m.onClose();
 
-        // Desktop hides confidence badge even with text query and calibrated corpus
+        // Desktop hides confidence badge AND [[Link]] button even with text query and calibrated corpus
         Platform.isMobile = false;
         Platform.isTablet = false;
         const desktop = setupModal({ showScores: false, vaultNoteCount: 250 });
         desktop.m.onOpen();
         await (desktop.modal as unknown as { runSearch(q: string): Promise<void> }).runSearch('offline');
         expect(desktop.m.contentEl.querySelector('.seek-result-badge')!.hidden).toBe(true);
+        expect(desktop.m.contentEl.querySelector('.seek-result-linkbtn')!.hidden).toBe(true);
         desktop.m.onClose();
+
+        // Phone hides confidence badge below calibrated vault floor (< 200 notes) or when confidence is missing,
+        // and hides [[Link]] button on .base results
+        Platform.isMobile = true;
+        Platform.isTablet = false;
+        const smallVault = setupModal({ showScores: false, vaultNoteCount: 50 });
+        smallVault.m.onOpen();
+        await (smallVault.modal as unknown as { runSearch(q: string): Promise<void> }).runSearch('offline');
+        expect(smallVault.m.contentEl.querySelector('.seek-result-badge')!.hidden).toBe(true);
+        smallVault.m.onClose();
+
+        const noConf = makeResultChunk('Dashboard.base');
+        delete (noConf.ranking_signals as { confidence?: number }).confidence;
+        const uncal = setupModal({ showScores: false, vaultNoteCount: 250, results: [noConf] });
+        uncal.m.onOpen();
+        await (uncal.modal as unknown as { runSearch(q: string): Promise<void> }).runSearch('offline');
+        expect(uncal.m.contentEl.querySelector('.seek-result-badge')!.hidden).toBe(true);
+        expect(uncal.m.contentEl.querySelector('.seek-result-linkbtn')!.hidden).toBe(true);
+        uncal.m.onClose();
+    });
+
+    it('opens suggestions via #tag chip, closes them on blur, and clears query via .seek-q-clear', () => {
+        Platform.isMobile = true;
+        Platform.isTablet = false;
+        const { m } = setupModal();
+        m.onOpen();
+
+        const tagChip = m.contentEl.querySelectorAll('.seek-chip').find(el => el.textContent === '#tag');
+        expect(tagChip).toBeDefined();
+        tagChip!.click();
+        expect(m.contentEl.hasClass('seek-sugg-open')).toBe(true);
+        expect(m.contentEl.querySelector('.seek-q')!.hasClass('has-query')).toBe(true);
+
+        const editEl = m.contentEl.querySelector('.seek-edit');
+        expect(editEl).not.toBeNull();
+        editEl!.blur();
+        expect(m.contentEl.hasClass('seek-sugg-open')).toBe(false);
+
+        const clearBtn = m.contentEl.querySelector('.seek-q-clear');
+        expect(clearBtn).not.toBeNull();
+        clearBtn!.click();
+        expect(m.contentEl.querySelector('.seek-q')!.hasClass('has-query')).toBe(false);
+        m.onClose();
+    });
+
+    it('mirrors visualViewport keyboard bottom inset onto containerEl and cleans up on close', () => {
+        Platform.isMobile = true;
+        Platform.isTablet = false;
+        const listeners: Record<string, Array<() => void>> = {};
+        const vv = {
+            height: 480,
+            offsetTop: 0,
+            addEventListener: (ev: string, fn: () => void) => { (listeners[ev] ??= []).push(fn); },
+            removeEventListener: (ev: string, fn: () => void) => {
+                listeners[ev] = (listeners[ev] ?? []).filter(f => f !== fn);
+            },
+        };
+        const g = globalThis as unknown as Record<string, unknown>;
+        const win = g.window as Record<string, unknown>;
+        const prevInnerH = win.innerHeight;
+        const prevVV = win.visualViewport;
+        win.innerHeight = 840;
+        win.visualViewport = vv;
+
+        try {
+            const { m } = setupModal();
+            m.onOpen();
+            expect(m.containerEl.style['--seek-vvh']).toBe('480px');
+            expect(m.containerEl.style['--seek-kbd-bottom']).toBe('360px');
+            expect(m.modalEl.hasClass('has-kbd')).toBe(true);
+
+            vv.height = 840;
+            for (const fn of listeners['resize'] ?? []) fn();
+            expect(m.containerEl.style['--seek-kbd-bottom']).toBe('0px');
+            expect(m.modalEl.hasClass('has-kbd')).toBe(false);
+
+            m.onClose();
+            expect(m.containerEl.hasClass('seek-mobile-sheet')).toBe(false);
+            expect(m.modalEl.hasClass('has-kbd')).toBe(false);
+            expect(listeners['resize']).toHaveLength(0);
+        } finally {
+            win.innerHeight = prevInnerH;
+            win.visualViewport = prevVV;
+        }
     });
 });

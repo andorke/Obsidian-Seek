@@ -295,6 +295,13 @@ export class PillQueryField {
             // A pill highlight is a focus affordance — drop it when focus leaves
             // (mobile keyboard dismiss, tapping a result) so it can't strand on.
             this.clearPillSelection();
+            // Dismiss open suggestions when focus leaves (e.g. mobile drag-to-blur
+            // or Android Back closing the keyboard). Suggestion taps prevent blur via mousedown.
+            if (this.sugg.open) {
+                this.sugg = { open: false, kind: 'op', items: [], active: 0 };
+                this.menuEngaged = false;
+                this.renderSugg();
+            }
         });
 
         // Clicking anywhere in the query ROW — the glyph, the field padding, the

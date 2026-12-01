@@ -154,7 +154,9 @@ describe('co-installation isolation (seek-gemma vs upstream seek)', () => {
         const md3Section = css.slice(idx);
 
         expect(md3Section).toContain('--seek-md-surface');
+        expect(md3Section).toContain('--seek-md-surface-high: var(--background-secondary-alt, var(--background-secondary))');
         expect(md3Section).toContain('.seek-mobile-sheet');
+        expect(md3Section).toContain('--seek-kbd-bottom');
         expect(md3Section).toContain('border-radius: 28px 28px 0 0');
         expect(md3Section).toContain('bottom: calc(100% + 8px)');
         expect(md3Section).toContain('top: auto');
@@ -162,5 +164,22 @@ describe('co-installation isolation (seek-gemma vs upstream seek)', () => {
         expect(md3Section).toContain('.seek-status-metrics');
         expect(md3Section).toContain('.is-phone .seek-settings .setting-item');
         expect(md3Section).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+
+        // Critical isolation invariants:
+        // 1. Desktop/Tablet must never get `all: unset` on .seek-q-clear or .seek-result-linkbtn
+        //    without scoping to phone or preserving display:none.
+        expect(md3Section).not.toMatch(/^\s*\.seek-modal\s+\.seek-q\s+\.seek-q-clear\s*\{/m);
+        expect(md3Section).not.toMatch(/^\s*\.seek-modal\s+\.seek-result-foot\s+\.seek-result-linkbtn\s*\{/m);
+        expect(md3Section).toContain('.seek-modal.seek-mobile:not(.seek-tablet) .seek-q .seek-q-clear');
+        expect(md3Section).toContain('.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-foot .seek-result-linkbtn');
+
+        // 2. High-specificity .seek-mobile-sheet .modal-content must not clamp min-height: 0
+        //    above .seek-sugg-open / .has-results rules.
+        const sheetContentMatch = md3Section.match(
+            /\.modal-container\.seek-mobile-sheet\s+\.modal\.seek-modal\.seek-mobile:not\(\.seek-tablet\)\s+\.modal-content\s*\{([^}]*)\}/,
+        );
+        expect(sheetContentMatch).not.toBeNull();
+        expect(sheetContentMatch![1]).not.toContain('min-height: 0');
+        expect(md3Section).toContain('.modal-container.seek-mobile-sheet .modal.seek-modal.seek-mobile:not(.seek-tablet) .modal-content.seek-sugg-open');
     });
 });

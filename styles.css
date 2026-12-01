@@ -1388,6 +1388,12 @@
 .seek-result-linkbtn {
     display: none;
 }
+.seek-modal:not(.seek-mobile) .seek-q .seek-q-clear,
+.seek-modal.seek-tablet .seek-q .seek-q-clear,
+.seek-modal:not(.seek-mobile) .seek-result-foot .seek-result-linkbtn,
+.seek-modal.seek-tablet .seek-result-foot .seek-result-linkbtn {
+    display: none;
+}
 .seek-result-foot,
 .seek-settings .seek-status-metrics {
     display: contents;
@@ -1399,8 +1405,8 @@
     --seek-md-surface: var(--background-primary);
     --seek-md-surface-low: var(--background-secondary);
     --seek-md-surface-container: var(--background-secondary-alt, var(--background-secondary));
-    --seek-md-surface-high: var(--background-modifier-hover);
-    --seek-md-surface-highest: var(--background-modifier-border);
+    --seek-md-surface-high: var(--background-secondary-alt, var(--background-secondary));
+    --seek-md-surface-highest: var(--background-secondary);
     --seek-md-primary-container: var(--background-modifier-hover);
     --seek-md-secondary-container: var(--background-secondary);
     --seek-md-outline: var(--background-modifier-border);
@@ -1422,9 +1428,10 @@
 
 /* Container + Bottom Sheet shell (phones only; tablets keep .seek-tablet panel) */
 .modal-container.seek-modal-container.seek-mobile-sheet {
+    box-sizing: border-box;
     align-items: flex-end;
     justify-content: flex-end;
-    padding: 0;
+    padding: var(--seek-vv-top, 0px) 0 var(--seek-kbd-bottom, 0px) 0;
 }
 
 .seek-modal.seek-mobile:not(.seek-tablet).modal {
@@ -1443,15 +1450,14 @@
 .modal-container.seek-mobile-sheet .modal.seek-modal.seek-mobile:not(.seek-tablet) .modal-content {
     display: flex;
     flex-direction: column;
-    min-height: 0;
     padding: 0;
     max-height: calc(var(--seek-vvh, 100vh) - var(--seek-top));
     background: var(--seek-md-surface);
 }
 
-.seek-modal.seek-mobile:not(.seek-tablet).has-results .modal-content,
-.seek-modal.seek-mobile:not(.seek-tablet) .modal-content.seek-sugg-open {
-    min-height: min(380px, calc(var(--seek-vvh, 100vh) - var(--seek-top)));
+.modal-container.seek-mobile-sheet .modal.seek-modal.seek-mobile:not(.seek-tablet).has-results .modal-content,
+.modal-container.seek-mobile-sheet .modal.seek-modal.seek-mobile:not(.seek-tablet) .modal-content.seek-sugg-open {
+    min-height: min(420px, calc(var(--seek-vvh, 100vh) - var(--seek-top)));
 }
 
 /* Native close button aligned inside the bottom sheet header */
@@ -1552,7 +1558,7 @@
     gap: 7px;
     overflow-x: auto;
     scrollbar-width: none;
-    background: var(--seek-md-surface-container);
+    background: var(--seek-md-surface);
     border-top: 1px solid var(--background-modifier-border);
     padding: 10px 14px 6px;
 }
@@ -1561,7 +1567,7 @@
     display: none;
 }
 
-.seek-modal .seek-mobile-chips .seek-chip {
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-mobile-chips .seek-chip {
     all: unset;
     box-sizing: border-box;
     flex: 0 0 auto;
@@ -1584,15 +1590,15 @@
     transition: background 120ms ease, color 120ms ease, border-color 120ms ease, transform 100ms ease;
 }
 
-.seek-modal .seek-mobile-chips .seek-chip:active {
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-mobile-chips .seek-chip:active {
     transform: scale(0.97);
 }
 
-.seek-modal .seek-mobile-chips .seek-chip-mode {
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-mobile-chips .seek-chip-mode {
     margin-left: auto;
 }
 
-.seek-modal .seek-mobile-chips .seek-chip.is-active {
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-mobile-chips .seek-chip.is-active {
     background: var(--seek-md-primary-container);
     border-color: var(--seek-md-outline);
     color: var(--seek-md-accent-ink);
@@ -1614,17 +1620,18 @@
     padding: 11px 12px 11px 15px;
 }
 
+.seek-modal.seek-mobile:not(.seek-tablet).has-kbd .seek-q {
+    margin-bottom: 10px;
+}
+
 .seek-modal.seek-mobile:not(.seek-tablet) .seek-q.is-focused {
     border-color: var(--interactive-accent);
 }
 
-.seek-modal.seek-mobile:not(.seek-tablet) .seek-q.has-query .seek-q-clear {
-    display: inline-flex;
-}
-
-.seek-modal .seek-q .seek-q-clear {
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-q .seek-q-clear {
     all: unset;
     box-sizing: border-box;
+    display: none;
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
@@ -1638,7 +1645,11 @@
     cursor: pointer;
 }
 
-.seek-modal .seek-q .seek-q-clear svg {
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-q.has-query .seek-q-clear {
+    display: inline-flex;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-q .seek-q-clear svg {
     width: 14px;
     height: 14px;
 }
@@ -1655,7 +1666,7 @@
     background: var(--seek-md-surface-high);
     border: 1px solid var(--seek-md-outline);
     box-shadow: var(--shadow-l);
-    max-height: min(240px, calc(var(--seek-vvh, 100vh) - var(--seek-top) - 168px));
+    max-height: min(210px, max(88px, calc(var(--seek-vvh, 100vh) - var(--seek-top) - 180px)));
     overflow-y: auto;
     z-index: 6;
 }
@@ -1691,6 +1702,8 @@
 }
 
 .seek-modal.seek-mobile:not(.seek-tablet) .seek-result-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
     white-space: normal;
     line-height: 1.3;
     font-size: 15px;
@@ -1747,12 +1760,14 @@
     min-width: 0;
 }
 
-.seek-modal .seek-result-foot .seek-result-linkbtn {
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-foot .seek-result-linkbtn {
     all: unset;
     box-sizing: border-box;
     flex: 0 0 auto;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
+    margin-left: auto;
     min-height: 30px;
     min-width: 0;
     padding: 0 11px;
@@ -1765,10 +1780,12 @@
     line-height: 1;
     cursor: pointer;
     touch-action: manipulation;
+    transition: background 120ms ease, transform 100ms ease;
 }
 
-.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-foot .seek-result-linkbtn {
-    display: inline-flex;
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-foot .seek-result-linkbtn:active {
+    background: var(--seek-md-primary-container);
+    transform: scale(0.96);
 }
 
 .seek-modal.seek-mobile:not(.seek-tablet) .seek-result-kbd {
@@ -1865,7 +1882,8 @@
 
 @media (prefers-reduced-motion: reduce) {
     .seek-modal.seek-mobile:not(.seek-tablet) .seek-result,
-    .seek-modal .seek-mobile-chips .seek-chip {
+    .seek-modal.seek-mobile:not(.seek-tablet) .seek-mobile-chips .seek-chip,
+    .seek-modal.seek-mobile:not(.seek-tablet) .seek-result-foot .seek-result-linkbtn {
         transition: none;
     }
 }

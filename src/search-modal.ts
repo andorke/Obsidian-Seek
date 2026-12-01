@@ -628,13 +628,16 @@ export class SeekSearchModal extends Modal {
         this.sheetStateEl = null;
         this.strategyChipEl = null;
         this.containerEl.removeClass('seek-mobile-sheet');
-        this.modalEl.removeClass('has-results', 'has-recents');
+        this.modalEl.removeClass('has-results', 'has-kbd');
         this.contentEl.empty();
     }
 
     private buildSheetHeader(parent: HTMLElement): void {
         const head = parent.createDiv({ cls: 'seek-sheet-head' });
-        const handle = head.createDiv({ cls: 'seek-sheet-handle' });
+        const handle = head.createDiv({
+            cls: 'seek-sheet-handle',
+            attr: { role: 'button', 'aria-label': 'Close search' },
+        });
         handle.addEventListener('click', () => this.close());
         const bar = head.createDiv({ cls: 'seek-sheet-bar' });
         bar.createSpan({ cls: 'seek-sheet-title', text: this.pluginName });
@@ -719,13 +722,27 @@ export class SeekSearchModal extends Modal {
 
         const vv = window.visualViewport;
         if (!vv) return;
-        const apply = () => this.modalEl.style.setProperty('--seek-vvh', `${Math.round(vv.height)}px`);
+        const apply = () => {
+            const vvh = Math.round(vv.height);
+            const offsetTop = Math.max(0, Math.round(vv.offsetTop));
+            const winH = window.innerHeight > 0 ? window.innerHeight : vvh;
+            const kbdBottom = Math.max(0, Math.round(winH - vv.height - vv.offsetTop));
+            this.modalEl.style.setProperty('--seek-vvh', `${vvh}px`);
+            this.containerEl.style.setProperty('--seek-vvh', `${vvh}px`);
+            this.containerEl.style.setProperty('--seek-vv-top', `${offsetTop}px`);
+            this.containerEl.style.setProperty('--seek-kbd-bottom', `${kbdBottom}px`);
+            this.modalEl.toggleClass('has-kbd', kbdBottom > 40);
+        };
         apply();
         vv.addEventListener('resize', apply);
         vv.addEventListener('scroll', apply);
         this.detachViewport = () => {
             vv.removeEventListener('resize', apply);
             vv.removeEventListener('scroll', apply);
+            this.containerEl.style.removeProperty('--seek-vvh');
+            this.containerEl.style.removeProperty('--seek-vv-top');
+            this.containerEl.style.removeProperty('--seek-kbd-bottom');
+            this.modalEl.removeClass('has-kbd');
         };
     }
 
@@ -920,7 +937,6 @@ export class SeekSearchModal extends Modal {
     // is nothing to backfill, the list simply gets shorter.
     private renderRecents(): void {
         const items = this.recents?.list() ?? [];
-        this.modalEl.toggleClass('has-recents', items.length > 0 && !this.indexEmpty);
         if (!this.resultsEl || items.length === 0) return;
         const box = this.resultsEl.createDiv({ cls: 'seek-recents' });
         items.forEach((q, i) => {
@@ -1062,7 +1078,7 @@ export class SeekSearchModal extends Modal {
     private clearRows(): void {
         this.rows = [];
         this.shownCount = 0;
-        this.modalEl.removeClass('has-results', 'has-recents');
+        this.modalEl.removeClass('has-results');
         // Drop the recents keyboard model too — empty() below detaches those rows,
         // and every non-resting render (skeleton/status/no-index) routes through
         // here, so this is the one place that guarantees the ↑/↓ handlers never act
@@ -1131,7 +1147,6 @@ export class SeekSearchModal extends Modal {
         container.querySelectorAll(':scope > .seek-empty').forEach(el => el.remove());
 
         this.modalEl.addClass('has-results');
-        this.modalEl.removeClass('has-recents');
 
         // Only the first page is painted now; the rest reveal on scroll. Rows are
         // reused in place by index, so re-running a query that still has ≥PAGE_SIZE
@@ -1226,6 +1241,7 @@ export class SeekSearchModal extends Modal {
             text: '[[Link]]',
             attr: { type: 'button', 'aria-label': 'Insert wikilink' },
         });
+        if (!isPhoneModal(Platform.isMobile, Platform.isTablet)) linkBtn.hide();
         const row: SeekResultRow = {
             el,
             titleEl,
@@ -1337,7 +1353,9 @@ export class SeekSearchModal extends Modal {
         // calibrate (the settings toggle is disabled there too). strength == null
         // means the corpus isn't calibrated yet → hide the line, no rank fallback.
         const scoresMeaningful = this.app.vault.getMarkdownFiles().length >= MATCH_STRENGTH_MIN_NOTES;
-        const badgeText = isPhoneModal(Platform.isMobile, Platform.isTablet)
+        const isPhone = isPhoneModal(Platform.isMobile, Platform.isTablet);
+        row.linkBtn.toggle(isPhone && r.note_path.toLowerCase().endsWith('.md'));
+        const badgeText = isPhone
             ? formatMatchBadgePercent(strength, hasTextQuery, scoresMeaningful)
             : null;
         if (badgeText !== null) {
