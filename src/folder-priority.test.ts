@@ -8,6 +8,7 @@ import {
     removeFolderPriority,
     collectVaultFolders,
     buildBoostCandidateMask,
+    priorityBm25Candidates,
 } from './folder-priority';
 import { priorityPoolCaps } from './pool';
 import type { FolderPriorityRule } from './types';
@@ -18,6 +19,8 @@ describe('normalizeFolderPrefix', () => {
         expect(normalizeFolderPrefix('  \\ZETTELKASTEN\\BRAIN\\  ')).toBe('ZETTELKASTEN/BRAIN');
         expect(normalizeFolderPrefix('/')).toBe('');
         expect(normalizeFolderPrefix('   ')).toBe('');
+        // macOS HFS+/APFS NFD ('И' + U+0306) must canonicalize to NFC ('Й')
+        expect(normalizeFolderPrefix('БАЗА ЗНАНИ\u0418\u0306/')).toBe('БАЗА ЗНАНИЙ');
     });
 });
 
@@ -67,6 +70,13 @@ describe('matchFolderRule & resolveFolderBoost', () => {
         expect(resolveFolderBoost('ZETTELKASTEN/BRAIN2/Note.md', rules)).toBe(0.06); // matches ZETTELKASTEN, NOT BRAIN
         expect(resolveFolderBoost('UNSORTED WORKSPACE/Note.md', rules)).toBe(0);
         expect(resolveFolderBoost('RootNote.md', rules)).toBe(0);
+    });
+
+    it('matches across macOS NFD vs Android/keyboard NFC folder paths', () => {
+        const cyrillicRules: FolderPriorityRule[] = [{ path: 'БАЗА ЗНАНИЙ', level: 'medium' }];
+        const nfdNote = 'БАЗА ЗНАНИ\u0418\u0306/Заметка.md';
+        expect(matchFolderRule(nfdNote, cyrillicRules)?.path).toBe('БАЗА ЗНАНИЙ');
+        expect(resolveFolderBoost(nfdNote, cyrillicRules)).toBe(0.12);
     });
 });
 
@@ -147,5 +157,13 @@ describe('buildBoostCandidateMask', () => {
     it('bounds Stage-1 priority recall caps under active pool caps', () => {
         expect(priorityPoolCaps({ binary: 200, bm25: 100, recency: 50 })).toEqual({ binary: 100, bm25: 60 });
         expect(priorityPoolCaps({ binary: 40, bm25: 30, recency: 50 })).toEqual({ binary: 40, bm25: 30 });
+    });
+
+    it('priorityBm25Candidates admits only strictly positive BM25 scores matching boostMask', () => {
+        const scores = new Float64Array([0, 4.2, 0, 1.5, 9.0]);
+        const boostMask = [true, true, true, false, true];
+        expect(priorityBm25Candidates(scores, 60, boostMask)).toEqual([4, 1]);
+        expect(priorityBm25Candidates(new Float64Array([0, 0, 0, 0, 0]), 60, boostMask)).toEqual([]);
+        expect(priorityBm25Candidates(scores, 60, null)).toEqual([]);
     });
 });

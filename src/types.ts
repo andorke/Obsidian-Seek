@@ -651,6 +651,7 @@ export const FOLDER_PRIORITY_BOOST: Record<FolderPriorityLevel, number> = {
 export function normalizeFolderPrefix(rawPath: string): string {
     return rawPath
         .trim()
+        .normalize('NFC')
         .replace(/\\/g, '/')
         .replace(/^\/+|\/+$/g, '')
         .replace(/\/{2,}/g, '/');

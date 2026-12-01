@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { renderFolderPrioritySection } from './settings-tab';
-import type { FolderPriorityRule } from './types';
+import { renderFolderPrioritySection, SeekSettingTab } from './settings-tab';
+import { DEFAULT_SETTINGS, type FolderPriorityRule, type SeekSettings } from './types';
 import type { VaultFolderInfo } from './folder-priority';
 
 interface FakeEl {
@@ -29,7 +29,8 @@ interface FakeEl {
     querySelector(sel: string): FakeEl | null;
     querySelectorAll(sel: string): FakeEl[];
     addEventListener(ev: string, fn: (e: unknown) => void): void;
-    dispatch(ev: string, extra?: Record<string, unknown>): void;
+    contains(other: FakeEl | null): boolean;
+    dispatch(ev: string, extra?: Record<string, unknown>): { defaultPrevented: boolean };
     click(): void;
 }
 
@@ -117,9 +118,24 @@ function makeEl(tag = 'div', cls?: string, text?: string): FakeEl {
             el.listeners[ev] ??= [];
             el.listeners[ev].push(fn);
         },
+        contains(other) {
+            let cur = other;
+            while (cur) {
+                if (cur === el) return true;
+                cur = cur.parentElement;
+            }
+            return false;
+        },
         dispatch(ev, extra = {}) {
-            const event = { target: el, stopPropagation: vi.fn(), preventDefault: vi.fn(), ...extra };
+            let defaultPrevented = false;
+            const event = {
+                target: el,
+                stopPropagation: vi.fn(),
+                preventDefault: vi.fn(() => { defaultPrevented = true; }),
+                ...extra,
+            };
             for (const fn of el.listeners[ev] ?? []) fn(event);
+            return { defaultPrevented };
         },
         click() {
             el.dispatch('click');
@@ -196,5 +212,95 @@ describe('renderFolderPrioritySection', () => {
         input.value = 'Custom/Sub/';
         root.querySelector('.seek-fp-add')!.click();
         expect(onChange).toHaveBeenCalledWith([{ path: 'Custom/Sub', level: 'high' }]);
+    });
+
+    it('matches NFC query against NFD folder paths and keeps note counts normalized', () => {
+        const root = makeEl('div');
+        const nfdFolders: VaultFolderInfo[] = [{ path: 'БАЗА ЗНАНИ\u0418\u0306', noteCount: 12 }];
+        const nfcRules: FolderPriorityRule[] = [{ path: 'БАЗА ЗНАНИЙ', level: 'medium' }];
+        const onChange = vi.fn();
+
+        // Check count lookup matches NFC rule to NFD folder entry
+        renderFolderPrioritySection(root as unknown as HTMLElement, { rules: nfcRules, folders: nfdFolders, onChange });
+        expect(root.querySelector('.seek-fp-count')!.textContent).toContain('12 notes');
+
+        // Check empty rules autocomplete finds NFD folder when user types NFC query
+        const root2 = makeEl('div');
+        renderFolderPrioritySection(root2 as unknown as HTMLElement, { rules: [], folders: nfdFolders, onChange });
+        const input = root2.querySelector('.seek-fp-input')!;
+        input.dispatch('focus');
+        input.value = 'знаний';
+        input.dispatch('input');
+        expect(root2.querySelectorAll('.seek-fp-sugg-item')).toHaveLength(1);
+    });
+
+    it('prevents mousedown focus loss on suggestion list container and preserves dropdown when blur moves into suggestions', () => {
+        const root = makeEl('div');
+        renderFolderPrioritySection(root as unknown as HTMLElement, { rules: [], folders, onChange: vi.fn() });
+        const input = root.querySelector('.seek-fp-input')!;
+        const sugg = root.querySelector('.seek-fp-sugg')!;
+        input.dispatch('focus');
+        expect(sugg.hidden).toBe(false);
+
+        const md = sugg.dispatch('mousedown');
+        expect(md.defaultPrevented).toBe(true);
+
+        const item = sugg.querySelector('.seek-fp-sugg-item')!;
+        input.dispatch('blur', { relatedTarget: item });
+        expect(sugg.hidden).toBe(false);
+
+        input.dispatch('blur', { relatedTarget: null });
+        expect(sugg.hidden).toBe(true);
+    });
+
+    it('SeekSettingTab re-renders synchronously on folder change so rapid clicks do not lose edits before async save resolves', () => {
+        let resolveSave!: () => void;
+        const savePromise = new Promise<void>(r => { resolveSave = r; });
+        const settings: SeekSettings = {
+            ...DEFAULT_SETTINGS,
+            folderPriorities: [
+                { path: 'ZETTELKASTEN/BRAIN', level: 'high' },
+                { path: 'UNSORTED WORK', level: 'demote' },
+            ],
+        };
+        const fakeApp = {
+            vault: {
+                getAllLoadedFiles: () => [
+                    { path: 'ZETTELKASTEN/BRAIN', children: [] },
+                    { path: 'UNSORTED WORK', children: [] },
+                ],
+                getMarkdownFiles: () => [],
+            },
+        };
+        const fakePlugin = {
+            settings,
+            manifest: { name: 'Seek Gemma' },
+            saveSettings: vi.fn(() => savePromise),
+            rerenderCount: 0,
+        };
+        const tab = new SeekSettingTab(fakeApp as never, fakePlugin as never);
+        const root = makeEl('div');
+        const tabAny = tab as unknown as {
+            containerEl: FakeEl;
+            renderFolderPriorities(el: FakeEl): void;
+            rerender(): void;
+        };
+        tabAny.containerEl = root;
+        tabAny.rerender = () => {
+            root.empty();
+            tabAny.renderFolderPriorities(root);
+        };
+        tabAny.renderFolderPriorities(root);
+
+        // First rapid click: change row 0 from High -> Med while saveSettings is still pending
+        const row0Med = root.querySelectorAll('.seek-fp-row')[0].querySelectorAll('.seek-seg-opt').find(b => b.textContent === 'Med')!;
+        row0Med.click();
+
+        // Second rapid click (before savePromise resolves): remove row 1
+        const row1Del = root.querySelectorAll('.seek-fp-row')[1].querySelector('.seek-fp-del')!;
+        row1Del.click();
+
+        expect(settings.folderPriorities).toEqual([{ path: 'ZETTELKASTEN/BRAIN', level: 'medium' }]);
+        resolveSave();
     });
 });

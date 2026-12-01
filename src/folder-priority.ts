@@ -5,6 +5,7 @@ import {
     type FolderPriorityLevel,
     type FolderPriorityRule,
 } from './types';
+import { selectTopNIndices } from './select';
 
 export { normalizeFolderPrefix, sanitizeFolderPriorities };
 
@@ -151,4 +152,14 @@ export function buildBoostCandidateMask(
         if (allowed) any = true;
     }
     return any ? mask : null;
+}
+
+/** Picks up to `limit` positive-BM25 chunks within `boostMask` (skips zero-score noise). */
+export function priorityBm25Candidates(
+    scores: Float64Array,
+    limit: number,
+    boostMask: boolean[] | null,
+): number[] {
+    if (!boostMask || limit <= 0) return [];
+    return selectTopNIndices(scores.length, limit, i => scores[i], i => boostMask[i] && scores[i] > 0);
 }

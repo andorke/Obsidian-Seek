@@ -31,7 +31,7 @@ import { packChunks } from './small-note';
 import { concatPacked, topNIndices, packSignBits } from './binary';
 import { selectTopNIndices } from './select';
 import { poolCaps, priorityPoolCaps, POOL_FLOORS } from './pool';
-import { buildBoostCandidateMask } from './folder-priority';
+import { buildBoostCandidateMask, priorityBm25Candidates } from './folder-priority';
 import { BinaryScorerWorker, binaryCandidatesAsync } from './binary-scorer';
 import { quantizeInt8, dequantizeInt8, type QuantVec } from './quant';
 import { VecReservoir, denseBgStats, calibratedConfidence, BG_RESERVOIR, MIN_BG_SAMPLE } from './dense-stats';
@@ -3766,7 +3766,7 @@ export class SearchOrchestrator {
             }),
         });
         const bm25TopIdx = topNIndices(bm25Scores, caps.bm25, mask);
-        const boostBm25Idx = boostMask && pCaps ? topNIndices(bm25Scores, pCaps.bm25, boostMask) : [];
+        const boostBm25Idx = boostMask && pCaps ? priorityBm25Candidates(bm25Scores, pCaps.bm25, boostMask) : [];
         const bm25Ms = performance.now() - bm25Start;
 
         // ---- S1c: recency candidate-gen ---------------------------------

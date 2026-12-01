@@ -138,6 +138,8 @@ export function renderFolderPrioritySection(parentEl: HTMLElement, opts: FolderP
 
     const suggEl = pickerWrap.createDiv({ cls: 'seek-fp-sugg' });
     suggEl.hide();
+    // Prevent taps/drags inside the suggestion list (gaps/scrollbar) from blurring input.
+    suggEl.addEventListener('mousedown', e => e.preventDefault());
 
     const commitPath = (rawPath: string) => {
         const norm = normalizeFolderPrefix(rawPath);
@@ -156,7 +158,8 @@ export function renderFolderPrioritySection(parentEl: HTMLElement, opts: FolderP
         suggEl.empty();
         const q = normalizeFolderPrefix(input.value).toLowerCase();
         const matches = opts.folders
-            .filter(f => !existingKeys.has(f.path.toLowerCase()))
+            .map(f => ({ path: normalizeFolderPrefix(f.path), noteCount: f.noteCount }))
+            .filter(f => f.path && !existingKeys.has(f.path.toLowerCase()))
             .filter(f => !q || f.path.toLowerCase().includes(q))
             .sort((a, b) => (q ? a.path.length - b.path.length : b.noteCount - a.noteCount) || a.path.localeCompare(b.path))
             .slice(0, 8);
@@ -182,7 +185,16 @@ export function renderFolderPrioritySection(parentEl: HTMLElement, opts: FolderP
 
     input.addEventListener('focus', renderSuggestions);
     input.addEventListener('input', renderSuggestions);
-    input.addEventListener('blur', () => suggEl.hide());
+    input.addEventListener('blur', (e: FocusEvent) => {
+        const related = e.relatedTarget as Node | null;
+        if (related && typeof suggEl.contains === 'function' && suggEl.contains(related)) return;
+        suggEl.hide();
+    });
+    suggEl.addEventListener('focusout', (e: FocusEvent) => {
+        const related = e.relatedTarget as Node | null;
+        if (related && (related === input || (typeof suggEl.contains === 'function' && suggEl.contains(related)))) return;
+        suggEl.hide();
+    });
     input.addEventListener('keydown', (e: KeyboardEvent) => {
         if (e.key === 'Enter') {
             e.preventDefault();
@@ -814,11 +826,9 @@ export class SeekSettingTab extends PluginSettingTab {
             rules: this.s.folderPriorities ?? [],
             folders: collectVaultFolders(this.app),
             onChange: (next) => {
-                void (async () => {
-                    this.s.folderPriorities = next;
-                    await this.save();
-                    this.rerender();
-                })();
+                this.s.folderPriorities = next;
+                this.rerender();
+                void this.save();
             },
         });
     }
