@@ -393,8 +393,9 @@ export class SeekSettingTab extends PluginSettingTab {
 
         card.createDiv({ cls: 'seek-status-sep' });
 
+        const metrics = card.createDiv({ cls: 'seek-status-metrics' });
         const metric = (value: string, label: string) => {
-            const m = card.createDiv({ cls: 'seek-status-metric' });
+            const m = metrics.createDiv({ cls: 'seek-status-metric' });
             m.createDiv({ cls: 'seek-status-value', text: value });
             m.createDiv({ cls: 'seek-status-mlabel', text: label });
         };
@@ -405,7 +406,7 @@ export class SeekSettingTab extends PluginSettingTab {
             // Storage figures intentionally omitted from this card: index size isn't shown
             // in settings anymore (the seek:indexsize CLI still reports it for diagnostics),
             // and the model's on-disk size now lives in the Model & performance section.
-            const last = card.createDiv({ cls: 'seek-status-metric seek-status-last' });
+            const last = metrics.createDiv({ cls: 'seek-status-metric seek-status-last' });
             if (this.stats.lastFullAt) {
                 // Real full reindex: stamp + duration from the same run.
                 const dur = this.stats.lastFullDurationMs != null

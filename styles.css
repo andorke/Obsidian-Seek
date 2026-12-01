@@ -1381,3 +1381,491 @@
     align-self: center;
     transform: rotate(90deg);
 }
+
+/* Desktop/tablet defaults for phone-only MD3 elements */
+.seek-q-clear,
+.seek-result-badge,
+.seek-result-linkbtn {
+    display: none;
+}
+.seek-result-foot,
+.seek-settings .seek-status-metrics {
+    display: contents;
+}
+
+/* === Mobile Material Design 3 (Topaz Material You · phones) === */
+.seek-modal.seek-mobile:not(.seek-tablet),
+.is-phone .seek-settings {
+    --seek-md-surface: var(--background-primary);
+    --seek-md-surface-low: var(--background-secondary);
+    --seek-md-surface-container: var(--background-secondary-alt, var(--background-secondary));
+    --seek-md-surface-high: var(--background-modifier-hover);
+    --seek-md-surface-highest: var(--background-modifier-border);
+    --seek-md-primary-container: var(--background-modifier-hover);
+    --seek-md-secondary-container: var(--background-secondary);
+    --seek-md-outline: var(--background-modifier-border);
+    --seek-md-accent-ink: var(--text-accent, var(--interactive-accent));
+}
+
+@supports (background: color-mix(in srgb, red 50%, transparent)) {
+    .seek-modal.seek-mobile:not(.seek-tablet),
+    .is-phone .seek-settings {
+        --seek-md-surface-low: color-mix(in srgb, var(--background-secondary) 68%, var(--background-primary));
+        --seek-md-surface-container: color-mix(in srgb, var(--interactive-accent) 7%, var(--background-secondary));
+        --seek-md-surface-high: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary));
+        --seek-md-surface-highest: color-mix(in srgb, var(--interactive-accent) 17%, var(--background-primary));
+        --seek-md-primary-container: color-mix(in srgb, var(--interactive-accent) 21%, var(--background-primary));
+        --seek-md-secondary-container: color-mix(in srgb, var(--interactive-accent) 13%, var(--background-secondary));
+        --seek-md-outline: color-mix(in srgb, var(--interactive-accent) 32%, var(--background-modifier-border));
+    }
+}
+
+/* Container + Bottom Sheet shell (phones only; tablets keep .seek-tablet panel) */
+.modal-container.seek-modal-container.seek-mobile-sheet {
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 0;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet).modal {
+    margin-top: 0;
+    margin-bottom: 0;
+    width: 100vw;
+    max-width: 100vw;
+    border: none;
+    border-top: 1px solid var(--seek-md-outline);
+    border-radius: 28px 28px 0 0;
+    background: var(--seek-md-surface);
+    max-height: calc(var(--seek-vvh, 100vh) - var(--seek-top));
+    box-shadow: var(--shadow-l);
+}
+
+.modal-container.seek-mobile-sheet .modal.seek-modal.seek-mobile:not(.seek-tablet) .modal-content {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0;
+    max-height: calc(var(--seek-vvh, 100vh) - var(--seek-top));
+    background: var(--seek-md-surface);
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet).has-results .modal-content,
+.seek-modal.seek-mobile:not(.seek-tablet) .modal-content.seek-sugg-open {
+    min-height: min(380px, calc(var(--seek-vvh, 100vh) - var(--seek-top)));
+}
+
+/* Native close button aligned inside the bottom sheet header */
+.seek-modal.seek-mobile:not(.seek-tablet) .modal-header-button {
+    top: 30px;
+    right: 12px;
+    transform: translateY(-50%);
+    z-index: 4;
+}
+
+/* Reorder modal sections for bottom-anchored thumb ergonomics */
+.seek-sheet-head {
+    order: 1;
+    flex: 0 0 auto;
+    background: var(--seek-md-surface);
+    padding: 8px 54px 10px 18px;
+    border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.seek-sheet-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--background-modifier-border);
+    margin: 0 auto 10px;
+    cursor: pointer;
+}
+
+.seek-sheet-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 24px;
+}
+
+.seek-sheet-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-normal);
+    letter-spacing: -0.01em;
+}
+
+.seek-sheet-state {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--seek-md-secondary-container);
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.seek-sheet-state.is-ready {
+    background: var(--seek-md-primary-container);
+    color: var(--seek-md-accent-ink);
+}
+
+.seek-sheet-state.is-error {
+    background: var(--background-modifier-error);
+    color: var(--text-on-accent);
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-banner-slot {
+    order: 2;
+    padding: 0 14px;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-results {
+    order: 3;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 14px 12px;
+    overflow-y: auto;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-results:empty {
+    padding: 0;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-results > * {
+    flex: 0 0 auto;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-foot {
+    display: none;
+}
+
+/* Filter chips rail pinned directly above the bottom query capsule */
+.seek-mobile-chips {
+    order: 4;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: var(--seek-md-surface-container);
+    border-top: 1px solid var(--background-modifier-border);
+    padding: 10px 14px 6px;
+}
+
+.seek-mobile-chips::-webkit-scrollbar {
+    display: none;
+}
+
+.seek-modal .seek-mobile-chips .seek-chip {
+    all: unset;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 34px;
+    min-width: 0;
+    padding: 0 13px;
+    border-radius: 11px;
+    background: var(--seek-md-surface-low);
+    border: 1px solid var(--background-modifier-border);
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease, transform 100ms ease;
+}
+
+.seek-modal .seek-mobile-chips .seek-chip:active {
+    transform: scale(0.97);
+}
+
+.seek-modal .seek-mobile-chips .seek-chip-mode {
+    margin-left: auto;
+}
+
+.seek-modal .seek-mobile-chips .seek-chip.is-active {
+    background: var(--seek-md-primary-container);
+    border-color: var(--seek-md-outline);
+    color: var(--seek-md-accent-ink);
+    font-weight: 700;
+}
+
+/* Bottom query bar inside the thumb dock */
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-q {
+    order: 5;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--seek-md-surface);
+    border: 1.5px solid var(--seek-md-outline);
+    border-bottom: 1.5px solid var(--seek-md-outline);
+    border-radius: 26px;
+    margin: 4px 14px calc(max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px), 10px) + 4px);
+    padding: 11px 12px 11px 15px;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-q.is-focused {
+    border-color: var(--interactive-accent);
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-q.has-query .seek-q-clear {
+    display: inline-flex;
+}
+
+.seek-modal .seek-q .seek-q-clear {
+    all: unset;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    min-width: 0;
+    min-height: 0;
+    border-radius: 999px;
+    background: var(--seek-md-surface-high);
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.seek-modal .seek-q .seek-q-clear svg {
+    width: 14px;
+    height: 14px;
+}
+
+/* Autocomplete opens UPWARD above the bottom query capsule */
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-sugg {
+    top: auto;
+    bottom: calc(100% + 8px);
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 6px;
+    border-radius: 18px;
+    background: var(--seek-md-surface-high);
+    border: 1px solid var(--seek-md-outline);
+    box-shadow: var(--shadow-l);
+    max-height: min(240px, calc(var(--seek-vvh, 100vh) - var(--seek-top) - 168px));
+    overflow-y: auto;
+    z-index: 6;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-sugg-item {
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 12px;
+}
+
+/* MD3 tonal result cards with 2-line snippets, confidence pill, and [[Link]] */
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result {
+    background: var(--seek-md-surface-low);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 18px;
+    padding: 12px 14px;
+    transition: background 120ms ease, border-color 120ms ease, transform 100ms ease;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result:active {
+    transform: scale(0.985);
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result.is-selected {
+    background: var(--seek-md-primary-container);
+    border-color: var(--seek-md-outline);
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-top {
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-title {
+    white-space: normal;
+    line-height: 1.3;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-badge {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--seek-md-surface-highest);
+    color: var(--seek-md-accent-ink);
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result.is-selected .seek-result-badge {
+    background: var(--interactive-accent);
+    color: var(--text-on-accent);
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-path {
+    margin-top: 3px;
+    color: var(--seek-md-accent-ink);
+    font-weight: 600;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-snippet {
+    margin-top: 4px;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    min-height: 2.8em;
+    max-height: 2.85em;
+    font-size: 13px;
+    line-height: 1.42;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-meta {
+    margin-top: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.seek-modal .seek-result-foot .seek-result-linkbtn {
+    all: unset;
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    min-height: 30px;
+    min-width: 0;
+    padding: 0 11px;
+    border-radius: 999px;
+    background: var(--seek-md-surface-high);
+    border: 1px solid var(--background-modifier-border);
+    color: var(--text-normal);
+    font-size: 11.5px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-foot .seek-result-linkbtn {
+    display: inline-flex;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-result-kbd {
+    display: none;
+}
+
+/* Recents rendered as compact MD3 tonal rows on phone */
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-recents {
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.seek-modal.seek-mobile:not(.seek-tablet) .seek-recent {
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: var(--seek-md-surface-low);
+}
+
+/* Mobile Settings MD3 Expressive polish */
+.is-phone .seek-settings .seek-status-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 14px;
+    border-radius: 20px;
+    background: var(--seek-md-surface-container);
+    border-color: var(--seek-md-outline);
+}
+
+.is-phone .seek-settings .seek-status-sep {
+    display: none;
+}
+
+.is-phone .seek-settings .seek-status-metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+}
+
+.is-phone .seek-settings .seek-status-metric {
+    background: var(--seek-md-surface);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 14px;
+    padding: 10px 12px;
+}
+
+.is-phone .seek-settings .seek-status-last {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    text-align: left;
+}
+
+.is-phone .seek-settings .setting-item:not(.setting-item-heading) {
+    background: var(--seek-md-surface-low);
+    border: 1px solid var(--background-modifier-border);
+    border-radius: 18px;
+    padding: 14px 16px;
+    margin-bottom: 8px;
+}
+
+.is-phone .seek-settings .seek-seg {
+    border-radius: 14px;
+    border-color: var(--background-modifier-border);
+    background: var(--seek-md-surface);
+    padding: 3px;
+    gap: 3px;
+}
+
+.is-phone .seek-settings .seek-seg-opt {
+    min-height: 40px;
+    border-radius: 10px;
+    border: none;
+    font-weight: 600;
+}
+
+.is-phone .seek-settings .setting-item-control button:not(.seek-seg-opt) {
+    min-height: 42px;
+    border-radius: 999px;
+    padding-inline: 16px;
+}
+
+.is-phone .seek-settings .seek-progress-track {
+    height: 8px;
+    border-radius: 999px;
+}
+
+.is-phone .seek-settings .seek-progress-fill {
+    border-radius: 999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .seek-modal.seek-mobile:not(.seek-tablet) .seek-result,
+    .seek-modal .seek-mobile-chips .seek-chip {
+        transition: none;
+    }
+}

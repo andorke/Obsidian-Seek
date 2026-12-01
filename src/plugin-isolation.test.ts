@@ -145,4 +145,22 @@ describe('co-installation isolation (seek-gemma vs upstream seek)', () => {
         expect(block).toContain('var(--safe-area-inset-top');
         expect(block).toContain('var(--header-height');
     });
+
+    it('Phone MD3 section defines bottom sheet, upward suggestions, 2-line snippets, and mobile settings cards without hardcoded hex colors', () => {
+        const css = fs.readFileSync(path.join(process.cwd(), 'styles.css'), 'utf8');
+        const marker = '/* === Mobile Material Design 3';
+        const idx = css.indexOf(marker);
+        expect(idx).toBeGreaterThan(-1);
+        const md3Section = css.slice(idx);
+
+        expect(md3Section).toContain('--seek-md-surface');
+        expect(md3Section).toContain('.seek-mobile-sheet');
+        expect(md3Section).toContain('border-radius: 28px 28px 0 0');
+        expect(md3Section).toContain('bottom: calc(100% + 8px)');
+        expect(md3Section).toContain('top: auto');
+        expect(md3Section).toContain('-webkit-line-clamp: 2');
+        expect(md3Section).toContain('.seek-status-metrics');
+        expect(md3Section).toContain('.is-phone .seek-settings .setting-item');
+        expect(md3Section).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    });
 });
