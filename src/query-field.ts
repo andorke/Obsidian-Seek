@@ -178,6 +178,17 @@ export function propPillNumericError(
     return parseNum(value.replace(/^\s*[<>=]\s*/, '')) === null;
 }
 
+/**
+ * Appends an operator trigger token (`#`, `path:`, `after:`) to free text
+ * without duplicating a trailing identical token.
+ */
+export function appendOperatorPrefix(current: string, opToken: string): string {
+    if (!current.trim()) return opToken;
+    const trailing = (current.match(/(\S*)$/)?.[1]) ?? '';
+    if (trailing === opToken) return current;
+    return /\s$/.test(current) ? `${current}${opToken}` : `${current} ${opToken}`;
+}
+
 export class PillQueryField {
     private tokens: PillToken[] = [];
     private ghost = '';
@@ -209,6 +220,7 @@ export class PillQueryField {
     private ghostEl: HTMLElement;
     private caretEl: HTMLElement;
     private placeholderEl: HTMLElement;
+    private clearBtnEl: HTMLButtonElement;
     private suggEl: HTMLElement;
     private suggLis: HTMLElement[] = [];
 
@@ -255,6 +267,17 @@ export class PillQueryField {
         this.caretEl = editWrap.createSpan({ cls: 'seek-caret' });
         this.placeholderEl = editWrap.createSpan({ cls: 'seek-ph', text: 'Search your vault…' });
 
+        this.clearBtnEl = this.rootEl.createEl('button', {
+            cls: 'seek-q-clear',
+            attr: { type: 'button', 'aria-label': 'Clear search' },
+        });
+        setIcon(this.clearBtnEl, 'x');
+        this.clearBtnEl.addEventListener('mousedown', e => e.preventDefault());
+        this.clearBtnEl.addEventListener('click', e => {
+            e.stopPropagation();
+            this.clearQuery();
+        });
+
         this.suggEl = this.rootEl.createEl('ul', { cls: 'seek-sugg' });
         this.suggEl.hide();
         // Keep the editable focused when interacting with the dropdown.
@@ -289,7 +312,7 @@ export class PillQueryField {
         this.rootEl.addEventListener('mousedown', e => {
             const t = e.target as HTMLElement;
             if (t === this.editEl || this.editEl.contains(t)) return;
-            if (t.closest('.seek-pill') || t.closest('.seek-sugg')) return;
+            if (t.closest('.seek-pill') || t.closest('.seek-sugg') || t.closest('.seek-q-clear')) return;
             // Inside the editable's wrapper but not on the text itself — the empty
             // space past a short query (.seek-edit is inline, so it's only as wide
             // as the text; the rest of the line is .seek-editwrap, which fills the
@@ -361,6 +384,26 @@ export class PillQueryField {
         this.tokens = [];
         this.renderPills();
         this.editEl.textContent = raw;
+        caretToEnd(this.editEl);
+        this.refresh();
+    }
+
+    /** Appends an operator token (e.g. `#`, `path:`, `after:`), focuses input, and opens autocomplete. */
+    triggerOperator(opToken: string): void {
+        this.editEl.textContent = appendOperatorPrefix(this.readText(), opToken);
+        this.editEl.focus();
+        caretToEnd(this.editEl);
+        this.refresh();
+        if (this.sugg.open) this.menuEngaged = true;
+    }
+
+    /** Clears all filter pills and free text while keeping focus on the field. */
+    clearQuery(): void {
+        this.tokens = [];
+        this.selectedPill = null;
+        this.renderPills();
+        this.editEl.textContent = '';
+        this.editEl.focus();
         caretToEnd(this.editEl);
         this.refresh();
     }
@@ -957,6 +1000,8 @@ export class PillQueryField {
     private updatePlaceholder(): void {
         const empty = !this.readText() && this.tokens.length === 0;
         this.placeholderEl.toggle(empty);
+        this.clearBtnEl.toggle(!empty);
+        this.rootEl.toggleClass('has-query', !empty);
     }
 
     private renderSugg(): void {

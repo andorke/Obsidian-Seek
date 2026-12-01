@@ -4,7 +4,7 @@
 // cover only the extracted pure logic, not rendering.
 
 import { describe, it, expect } from 'vitest';
-import { propPillNumericError } from './query-field';
+import { propPillNumericError, appendOperatorPrefix } from './query-field';
 
 describe('propPillNumericError (audit R2 #10)', () => {
     const numericKeys = new Set(['price']);
@@ -33,5 +33,26 @@ describe('propPillNumericError (audit R2 #10)', () => {
 
     it('no key means no error (defensive)', () => {
         expect(propPillNumericError(undefined, '>50', isNumericKey)).toBe(false);
+    });
+});
+
+describe('appendOperatorPrefix', () => {
+    it('starts cleanly on empty or whitespace-only text', () => {
+        expect(appendOperatorPrefix('', '#')).toBe('#');
+        expect(appendOperatorPrefix('   ', 'path:')).toBe('path:');
+    });
+
+    it('separates existing words cleanly and keeps trailing whitespace', () => {
+        expect(appendOperatorPrefix('offline', '#')).toBe('offline #');
+        expect(appendOperatorPrefix('offline ', 'after:')).toBe('offline after:');
+    });
+
+    it('is idempotent when the trailing token already matches opToken', () => {
+        expect(appendOperatorPrefix('#', '#')).toBe('#');
+        expect(appendOperatorPrefix('offline path:', 'path:')).toBe('offline path:');
+    });
+
+    it('still appends cleanly when opToken appears mid-token earlier', () => {
+        expect(appendOperatorPrefix('note#v1', '#')).toBe('note#v1 #');
     });
 });
