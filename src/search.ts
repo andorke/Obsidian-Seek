@@ -3866,6 +3866,7 @@ export class SearchOrchestrator {
             recencyHalfLifeDays: override?.halfLifeDays ?? this.settings.recencyHalfLifeDays,
             recencyKey: this.settings.recencyKey,
             createdProp: this.settings.createdProp,
+            folderPriorities: this.settings.folderPriorities,
             // Title-gate typo tolerance rides the fuzzy toggle: a query token OOV
             // in the lexical index may fuzz onto a title token within the same
             // FUZZY_BY_LENGTH budget the BM25 channel used (fusion.ts TitleFuzzy).
@@ -3958,6 +3959,7 @@ export class SearchOrchestrator {
             bm25: r.ranking_signals.bm25,
             recency: r.ranking_signals.recency,
             title_boost: r.ranking_signals.title_boost,
+            ...(r.ranking_signals.folder_boost !== undefined && { folder_boost: r.ranking_signals.folder_boost }),
             title: r.title,
         }));
 

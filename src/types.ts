@@ -1281,6 +1281,7 @@ export interface SearchEntry {
         bm25: number;
         recency: number;
         title_boost: number;
+        folder_boost?: number;
         title: string;
     }>;
     alpha: number;             // the dense weight in force (settings.denseWeight)

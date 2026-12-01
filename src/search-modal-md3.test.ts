@@ -556,4 +556,18 @@ describe('SeekSearchModal MD3 Bottom Sheet behavior', () => {
             win.visualViewport = prevVV;
         }
     });
+
+    it('appends folder boost to score debug line when showScores is true and folder_boost is non-zero', async () => {
+        Platform.isMobile = false;
+        Platform.isTablet = false;
+        const boosted = makeResultChunk('ZETTELKASTEN/BRAIN/Concept.md');
+        boosted.ranking_signals.folder_boost = 0.25;
+        const { modal, m } = setupModal({ showScores: true, vaultNoteCount: 250, results: [boosted] });
+        m.onOpen();
+        await (modal as unknown as { runSearch(q: string): Promise<void> }).runSearch('offline');
+        const scoreEl = m.contentEl.querySelector('.seek-result-score');
+        expect(scoreEl).not.toBeNull();
+        expect(scoreEl!.textContent).toContain('· folder +0.25');
+        m.onClose();
+    });
 });

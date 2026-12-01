@@ -1385,9 +1385,12 @@ export class SeekSearchModal extends Modal {
             // The display is the only layer that owes the user a "why this rank".
             const titleStrength = this.titleCoverage(r);
             const recencyStrength = this.settings.recencyEpsilon > 0 ? r.ranking_signals.recency : 0;
+            const folderBoost = r.ranking_signals.folder_boost;
+            const folderPart = folderBoost ? ` · folder ${folderBoost >= 0 ? '+' : ''}${folderBoost.toFixed(2)}` : '';
             const label = `Matching ${Math.round(strength * 100)}%`
                 + ` · recency ${recencyStrength.toFixed(2)}`
-                + ` · title ${titleStrength.toFixed(2)}`;
+                + ` · title ${titleStrength.toFixed(2)}`
+                + folderPart;
             if (row.scoreEl.textContent !== label) row.scoreEl.setText(label);
             row.scoreEl.show();
         } else {

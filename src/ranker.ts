@@ -17,8 +17,9 @@
 // normalization (fusion.ts) fixes it constant-free while improving aggregate
 // nDCG. The gate is deleted; see [[seek-empty-stub-dense-pollution]].
 
-import { DEFAULT_SETTINGS, type ChunkMeta, type ScoredChunk, type RecencyKeyChoice } from './types';
+import { DEFAULT_SETTINGS, type ChunkMeta, type ScoredChunk, type RecencyKeyChoice, type FolderPriorityRule } from './types';
 import { theoreticalNormDense, theoreticalNormBm25, hybridFusion, computeRecencyScore, recencyDate, titleMatchBoost, type TitleFuzzy } from './fusion';
+import { resolveFolderBoost } from './folder-priority';
 
 // (BlendMode deleted 2026-06-11: the opt-in 'rrf' mode is gone — linear TM2C2
 // is the only fusion. RRF lost the head-to-heads and discards score magnitude;
@@ -36,6 +37,7 @@ export interface RankingConfig {
     // (OOV-in-index tokens only, FUZZY_BY_LENGTH budget) when fuzzy is on; absent
     // = exact/prefix only, the pre-2026-11-12 behavior.
     titleFuzzy?: TitleFuzzy;
+    folderPriorities?: readonly FolderPriorityRule[];
 }
 
 // ONE source of truth: the ranking defaults ARE the plugin's shipped settings
@@ -63,6 +65,7 @@ export interface RankBreakdown {
     hybrid: Float64Array;
     recency: Float64Array;
     titleBoost: Float64Array;
+    folderBoost: Float64Array;
 }
 
 function safeFloat(v: number): number {
@@ -87,7 +90,7 @@ export function rank(
         const empty = new Float64Array(0);
         return {
             results: [],
-            breakdown: { final: empty, denseNorm: empty, bm25Norm: empty, hybrid: empty, recency: empty, titleBoost: empty },
+            breakdown: { final: empty, denseNorm: empty, bm25Norm: empty, hybrid: empty, recency: empty, titleBoost: empty, folderBoost: empty },
         };
     }
 
@@ -131,9 +134,16 @@ export function rank(
     }
 
     const titleBoost = titleMatchBoost(query, chunks, config.titleBoost, true, config.titleFuzzy);
+    const rules = config.folderPriorities;
+    const folderBoost = new Float64Array(n);
+    if (rules && rules.length > 0) {
+        for (let i = 0; i < n; i++) folderBoost[i] = resolveFolderBoost(chunks[i].note_path, rules);
+    }
 
     const final = new Float64Array(n);
-    for (let i = 0; i < n; i++) final[i] = hybrid[i] + config.recencyEpsilon * recency[i] + titleBoost[i];
+    for (let i = 0; i < n; i++) {
+        final[i] = hybrid[i] + config.recencyEpsilon * recency[i] + titleBoost[i] + folderBoost[i];
+    }
 
     // Top-k by score (descending).
     const indices = Array.from({ length: n }, (_, i) => i);
@@ -154,6 +164,7 @@ export function rank(
             hybrid: safeFloat(hybrid[idx]),
             recency: safeFloat(recency[idx]),
             title_boost: safeFloat(titleBoost[idx]),
+            ...(folderBoost[idx] !== 0 && { folder_boost: safeFloat(folderBoost[idx]) }),
             // Original cosine, before the lexical-only floor + min-max above.
             // denseScores is the untouched input array (the floor masks a copy).
             denseRaw: safeFloat(denseScores[idx]),
@@ -162,7 +173,7 @@ export function rank(
 
     return {
         results,
-        breakdown: { final, denseNorm, bm25Norm, hybrid, recency, titleBoost },
+        breakdown: { final, denseNorm, bm25Norm, hybrid, recency, titleBoost, folderBoost },
     };
 }
 

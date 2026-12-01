@@ -142,3 +142,61 @@ describe('rank — recency ε-tiebreaker (2026-06-11, [[Seek Rel]] §Recency Pla
         expect(results[0].ranking_signals.recency).toBe(0);
     });
 });
+
+describe('rank — folder priority boosts & demotes', () => {
+    it('promotes prioritized folders over comparable or slightly stronger outside notes using longest prefix', () => {
+        const chunks = [
+            chunk('UNSORTED WORK/SlightlyHigher.md'),
+            chunk('ZETTELKASTEN/ParentNote.md'),
+            chunk('ZETTELKASTEN/BRAIN/TargetNote.md'),
+            chunk('ZETTELKASTEN/BRAIN/Archive/OldDraft.md'),
+        ];
+        const rules = [
+            { path: 'ZETTELKASTEN', level: 'low' as const },
+            { path: 'ZETTELKASTEN/BRAIN', level: 'high' as const },
+            { path: 'ZETTELKASTEN/BRAIN/Archive', level: 'demote' as const },
+        ];
+        // BRAIN note has slightly lower raw dense (0.68 vs 0.72) than UNSORTED WORK, yet +0.25 promotes it to #1.
+        const denseRaw = new Float64Array([0.72, 0.70, 0.68, 0.72]);
+        const bm25 = new Float64Array([1, 1, 1, 1]);
+        const { results, breakdown } = rank(chunks, denseRaw, bm25, 'concept', 4, {
+            ...cfg,
+            folderPriorities: rules,
+        });
+        expect(results.map(r => r.note_path)).toEqual([
+            'ZETTELKASTEN/BRAIN/TargetNote.md',
+            'ZETTELKASTEN/ParentNote.md',
+            'UNSORTED WORK/SlightlyHigher.md',
+            'ZETTELKASTEN/BRAIN/Archive/OldDraft.md',
+        ]);
+        expect(results[0].ranking_signals.folder_boost).toBe(0.25);
+        expect(results[1].ranking_signals.folder_boost).toBe(0.06);
+        expect(results[2].ranking_signals.folder_boost).toBeUndefined();
+        expect(results[3].ranking_signals.folder_boost).toBe(-0.12);
+        expect(Array.from(breakdown.folderBoost)).toEqual([0, 0.06, 0.25, -0.12]);
+    });
+
+    it('lets an overwhelmingly exact non-boosted hit beat a weak boosted note', () => {
+        const chunks = [
+            chunk('Side projects/Exact Match.md'),
+            chunk('ZETTELKASTEN/BRAIN/Vague.md'),
+        ];
+        // Exact match: dense=0.95 (norm 0.975), bm25=10 (norm 1.0) -> hybrid ~0.979
+        // Vague brain note: dense=0.20 (norm 0.60), bm25=0 -> hybrid 0.51 + 0.25 = 0.76
+        const { results } = rank(chunks, new Float64Array([0.95, 0.20]), new Float64Array([10, 0]), 'zz', 2, {
+            ...cfg,
+            folderPriorities: [{ path: 'ZETTELKASTEN/BRAIN', level: 'high' }],
+        });
+        expect(results[0].note_path).toBe('Side projects/Exact Match.md');
+    });
+
+    it('matches exact baseline scores when folderPriorities is empty', () => {
+        const chunks = [chunk('ZETTELKASTEN/BRAIN/a.md'), chunk('Other/b.md')];
+        const baseline = rank(chunks, new Float64Array([0.6, 0.7]), new Float64Array([1, 2]), 'q', 2, cfg);
+        const withEmpty = rank(chunks, new Float64Array([0.6, 0.7]), new Float64Array([1, 2]), 'q', 2, {
+            ...cfg,
+            folderPriorities: [],
+        });
+        expect(withEmpty.results.map(r => r.score)).toEqual(baseline.results.map(r => r.score));
+    });
+});
