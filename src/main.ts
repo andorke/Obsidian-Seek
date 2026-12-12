@@ -527,7 +527,10 @@ export default class SeekPlugin extends Plugin {
         // fires when persistent frame/BM25 drift survives the cooldown, and we drive the
         // embed-free recovery ladder from the plugin (which owns scheduling + gating).
         this.orchestrator.setPersistentDriftHandler(() => this.onPersistentDrift());
-        this.wikiSuggest = new SeekWikilinkSuggest(this.app, (query, source) => this.searchWikilinks(query, source));
+        this.wikiSuggest = new SeekWikilinkSuggest(
+            this.app, (query, source) => this.searchWikilinks(query, source),
+            () => this.orchestrator.currentGeneration(), () => this.embedder.loaded,
+        );
         this.registerEditorSuggest(this.wikiSuggest);
         if (this.settings.wikilinkSuggestions) this.setWikilinkSuggestions(true);
         this.addSettingTab(new SeekSettingTab(this.app, this));

@@ -2089,3 +2089,46 @@
         transition: none;
     }
 }
+
+/* Seek inline wikilinks. Leave native popups, positioning and mobile scope alone. */
+.suggestion-container:has(.seek-wikilink-row) {
+    width: max-content;
+    max-width: min(660px, calc(100vw - 32px));
+}
+.suggestion-container .suggestion-item.seek-wikilink-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 37px;
+    padding: 6px 10px;
+    font-size: var(--font-ui-small);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.is-mobile .suggestion-container .suggestion-item.seek-wikilink-row {
+    min-height: 44px;
+}
+.seek-wikilink-name {
+    min-width: 0;
+}
+.seek-wikilink-prefix,
+.seek-wikilink-folder,
+.suggestion-container .seek-wikilink-status {
+    color: var(--text-muted);
+}
+.seek-wikilink-folder {
+    font-size: var(--font-ui-smaller);
+    max-width: 35%;
+}
+.suggestion-container .seek-wikilink-row.is-selected:not(.seek-wikilink-status) {
+    background-color: var(--background-modifier-hover);
+}
+.suggestion-container .seek-wikilink-row.is-selected:not(.seek-wikilink-status)::after {
+    content: '↵';
+    margin-left: auto;
+    color: var(--text-accent);
+}
+.suggestion-container .seek-wikilink-row.seek-wikilink-status {
+    background: transparent;
+    cursor: default;
+}

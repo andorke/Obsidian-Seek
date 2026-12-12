@@ -69,3 +69,13 @@ import { parse as parseYamlImpl } from 'yaml';
 export function parseYaml(yaml: string): unknown {
     return parseYamlImpl(yaml) as unknown;
 }
+
+// Host lifecycle used in the inline completion tests. The real host owns
+// selection, positioning and keyboard handling.
+export class EditorSuggest<T> {
+    context: unknown = null;
+    limit = 100;
+    constructor(public app: unknown) {}
+    showSuggestions(_rows: T[]): void {}
+    close(): void { this.context = null; }
+}

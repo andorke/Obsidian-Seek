@@ -1,25 +1,62 @@
-import { EditorSuggest, type App, type EditorSuggestContext, type Editor, type EditorPosition, type TFile } from 'obsidian';
+import {
+    EditorSuggest,
+    Platform,
+    type App,
+    type EditorSuggestContext,
+    type Editor,
+    type EditorPosition,
+    type TFile,
+} from 'obsidian';
 import { insideCode, parseWikiTarget } from './wikilink-context';
 import { setWikiPriority } from './wikilink-priority';
-
 import type { WikiHit } from './wikilink-search';
 
-type WikiRow = { kind: 'hit'; hit: WikiHit } | { kind: 'status'; text: string };
+type WikiRow = { kind: 'hit'; hit: WikiHit; folder?: string } | { kind: 'status'; text: string };
+interface Request {
+    context: EditorSuggestContext;
+    source: string;
+    line: string;
+    generation: number;
+}
+
+// EditorSuggest's promise handler can paint after Esc or over a newer query.
+// Keep rendering inside the host, but publish only the currently active request.
+type Presenter = { showSuggestions?: (rows: WikiRow[]) => void };
+
+function resultRows(hits: WikiHit[]): WikiRow[] {
+    const names = hits.map((hit) => hit.basename.normalize('NFC').toLowerCase());
+    return hits.map((hit, i) => {
+        if (names.indexOf(names[i]) === names.lastIndexOf(names[i])) return { kind: 'hit', hit };
+        const folder = hit.path.split('/').slice(0, -1).join('/') || '/';
+        return { kind: 'hit', hit, folder };
+    });
+}
 
 export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
     private enabled = false;
+    private request?: Request;
+    private timer?: number;
+    private running = false;
+    private queued?: Request;
+    private rows: WikiRow[] = [];
 
-    constructor(app: App, private search: (query: string, source: string) => Promise<WikiHit[]>) {
+    constructor(
+        app: App,
+        private readonly search: (query: string, source: string) => Promise<WikiHit[]>,
+        private readonly generation: () => number,
+        private readonly modelLoaded: () => boolean,
+    ) {
         super(app);
         this.limit = 4;
     }
 
     setEnabled(enabled: boolean): boolean {
-        if (!enabled) this.close();
+        const supported = typeof (this as Presenter).showSuggestions === 'function';
         const host = (this.app.workspace as { editorSuggest?: unknown }).editorSuggest;
-        const ok = setWikiPriority(host, this, enabled);
-        this.enabled = enabled && ok;
-        return !enabled || ok;
+        const ok = setWikiPriority(host, this, enabled && supported);
+        this.enabled = enabled && supported && ok;
+        if (!this.enabled) this.close();
+        return !enabled || this.enabled;
     }
 
     onTrigger(pos: EditorPosition, editor: Editor, file: TFile | null) {
@@ -29,22 +66,108 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
         return { start: { line: pos.line, ch: target.from }, end: pos, query: target.query };
     }
 
-    async getSuggestions(context: EditorSuggestContext): Promise<WikiRow[]> {
+    private invalidate(): void {
+        window.clearTimeout(this.timer);
+        this.queued = this.request = undefined;
+        this.rows = [];
+    }
+
+    close(): void {
+        this.invalidate();
+        super.close();
+    }
+
+    private current(req: Request): boolean {
+        const { editor, end, file } = req.context;
+        const active = this.app.workspace.activeEditor;
+        if (
+            !this.enabled ||
+            this.request !== req ||
+            this.context !== req.context ||
+            active?.editor !== editor ||
+            active.file?.path !== req.source ||
+            file?.path !== req.source ||
+            !editor.hasFocus() ||
+            editor.somethingSelected() ||
+            editor.listSelections().length !== 1 ||
+            this.generation() !== req.generation
+        )
+            return false;
+        const pos = editor.getCursor();
+        return pos.line === end.line && pos.ch === end.ch && editor.getLine(pos.line) === req.line;
+    }
+
+    getSuggestions(context: EditorSuggestContext): WikiRow[] {
+        this.invalidate();
         const q = context.query.trim();
         if (q.length < 2 || !context.file) return [{ kind: 'status', text: 'Введите запрос для Seek' }];
-        try {
-            const hits = await this.search(q, context.file.path);
-            if (hits.length) return hits.map(hit => ({kind: 'hit', hit}));
-            return [{kind: 'status', text: 'В индексе ничего не нашлось'}];
-        } catch {
-            return [{kind: 'status', text: 'Поиск Seek недоступен'}];
+        const req = (this.request = {
+            context,
+            source: context.file.path,
+            line: context.editor.getLine(context.end.line),
+            generation: this.generation(),
+        });
+        this.schedule(req);
+        return [{ kind: 'status', text: 'Ищу…' }];
+    }
+
+    private schedule(req: Request): void {
+        this.timer = window.setTimeout(
+            () => {
+                void this.run(req);
+            },
+            Platform.isMobile ? 400 : 150,
+        );
+    }
+
+    private async run(req: Request): Promise<void> {
+        if (!this.current(req)) {
+            if (this.request === req) this.close();
+            return;
         }
+        if ((req.context.editor as Editor & { cm?: { composing: boolean } }).cm?.composing) {
+            this.schedule(req);
+            return;
+        }
+        if (this.running) {
+            this.queued = req;
+            return;
+        }
+        if (!this.modelLoaded()) {
+            (this as Presenter).showSuggestions?.([{ kind: 'status', text: 'Загружаю модель…' }]);
+        }
+        this.running = true;
+        let rows: WikiRow[];
+        try {
+            const hits = await this.search(req.context.query.trim(), req.source);
+            rows = hits.length ? resultRows(hits) : [{ kind: 'status', text: 'В индексе ничего не нашлось' }];
+        } catch {
+            rows = [{ kind: 'status', text: 'Поиск Seek недоступен' }];
+        } finally {
+            this.running = false;
+            const next = this.queued;
+            this.queued = undefined;
+            if (next) void this.run(next);
+        }
+        if (this.request !== req) return;
+        if (!this.current(req)) return this.close();
+        this.rows = rows;
+        (this as Presenter).showSuggestions?.(rows);
     }
 
     renderSuggestion(row: WikiRow, el: HTMLElement): void {
-        if (row.kind === 'hit') { el.textContent = row.hit.basename; return; }
-        el.textContent = row.text;
-        el.setAttribute('aria-disabled', 'true');
+        el.addClass('seek-wikilink-row');
+        if (row.kind === 'status') {
+            el.addClass('seek-wikilink-status');
+            el.textContent = row.text;
+            el.setAttribute('aria-disabled', 'true');
+            return;
+        }
+        const name = el.createSpan({ cls: 'seek-wikilink-name' });
+        const prefix = /^\d{12}-/.exec(row.hit.basename)?.[0] ?? '';
+        if (prefix) name.createSpan({ cls: 'seek-wikilink-prefix', text: prefix });
+        name.appendText(row.hit.basename.slice(prefix.length));
+        if (row.folder) el.createSpan({ cls: 'seek-wikilink-folder', text: row.folder });
     }
 
     selectSuggestion(): void {}
