@@ -208,6 +208,8 @@ export function shouldIndexPath(app: App, settings: SeekSettings, path: string):
 // stays SearchOverride so it can carry the next per-query CLI knob without
 // another rename.)
 export interface SearchOverride {
+    /** Ephemeral editor input, never a history item or a diagnostic search. */
+    purpose?: 'wikilink';
     epsilon?: number;
     halfLifeDays?: number;
 }
@@ -3473,7 +3475,8 @@ export class SearchOrchestrator {
     // shared mutable state, so nothing to race or leak.
     async search(query: string, topK = 10, override?: SearchOverride, expOverride?: ExperimentOverride): Promise<{ results: ScoredChunk[]; entry: SearchEntry }> {
         const t0 = performance.now();
-        const searchId = `${Date.now()}-${query.slice(0, 20)}`;
+        const wiki = override?.purpose === 'wikilink';
+        const searchId = wiki ? 'wikilink' : `${Date.now()}-${query.slice(0, 20)}`;
 
         // Parse inline filter syntax (#tag / tag: / path: / [k:v] / numeric /
         // dates). `cleanedQuery` is the residual text we embed + BM25; `filters`
@@ -3484,6 +3487,11 @@ export class SearchOrchestrator {
         // is reused by compileMatcher so parse and match agree on types/field.
         const filterCtx = this.buildFilterContext(override);
         const { cleanedQuery, filters } = parseQuery(query, filterCtx);
+        const quiet = (results: ScoredChunk[]) => ({
+            results, entry: this.emptySearchEntry('', '', null, topK, searchId, 0, performance.now() - t0),
+        });
+        // A filter-only search ordinarily browses the vault. Never do this in [[.
+        if (wiki && !cleanedQuery.trim()) return quiet([]);
 
         // ---- S0: resident-tier read ------------------------------------
         // listAllChunks is unavoidable: BM25 needs all chunks to build its
@@ -3508,6 +3516,7 @@ export class SearchOrchestrator {
         const binaryCacheHitFlag = frameWasCached;
 
         if (!frame) {
+            if (wiki) return quiet([]);
             const entry: SearchEntry = this.emptySearchEntry(query, cleanedQuery, filters, topK, searchId, idbReadMs, performance.now() - t0);
             await this.logger.append(entry);
             return { results: [], entry };
@@ -3632,6 +3641,7 @@ export class SearchOrchestrator {
         // derives from this one vector, so this single gate closes the class;
         // embed() declines to cache a non-finite vector, so a retry re-embeds.
         if (!queryVec.every(Number.isFinite)) {
+            if (wiki) return quiet([]);
             await this.logger.appendError(
                 'searchQueryVectorNonFinite',
                 new Error(`Query embedding contains non-finite values (dim ${queryVec.length}) — corrupt embedder output; retry the search.`),
@@ -3646,6 +3656,7 @@ export class SearchOrchestrator {
         // asymmetric scorer will throw — surface the actionable error instead
         // of letting it crash the search.
         if (bytesPerVec !== ((queryVec.length + 7) >> 3)) {
+            if (wiki) return quiet([]);
             await this.logger.appendError(
                 'searchDimMismatch',
                 new Error(
@@ -3706,6 +3717,7 @@ export class SearchOrchestrator {
         // rebuilt cache.
         if (this.bm25Cache && !frameBm25Coherent(frame, this.bm25Cache)) {
             this.onCoherenceDrift('search');
+            if (wiki) return quiet([]);
             const entry = this.emptySearchEntry(query, cleanedQuery, filters, topK, searchId, idbReadMs, performance.now() - t0);
             await this.logger.append(entry);
             return { results: [], entry };
@@ -3910,6 +3922,9 @@ export class SearchOrchestrator {
 
         // ---- S3: dedup + snippet ----------------------------------------
         const results = dedupByPath(rankedPool, topK);
+        // Only the ranking chunk is relevant. Don't hydrate snippets, select a
+        // display sibling or build/persist a query trace for every keystroke.
+        if (wiki) return quiet(results);
 
         // Frame-lite: rank() set content to the '' placeholder; fetch the ≤topK
         // bodies now so snippets (and the modal's click-time highlight) have text.

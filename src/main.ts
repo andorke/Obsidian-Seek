@@ -18,6 +18,7 @@
 
 import { Modal, Notice, Plugin, TFile } from 'obsidian';
 import type { App } from 'obsidian';
+import { searchWikiHits, type WikiHit } from './wikilink-search';
 import { SeekWikilinkSuggest } from './wikilink-suggest';
 import { LocalEmbedder, LOCAL_MODEL, LEGACY_ENGLISH_MODEL_ID, EMBEDDING_DIM } from './embedder';
 import { activeModelSpec, resolveOverrideSpec, evictStaleModelCaches, deleteModelCaches, probeModelDownloaded, MODEL_REGISTRY } from './model-registry';
@@ -526,7 +527,7 @@ export default class SeekPlugin extends Plugin {
         // fires when persistent frame/BM25 drift survives the cooldown, and we drive the
         // embed-free recovery ladder from the plugin (which owns scheduling + gating).
         this.orchestrator.setPersistentDriftHandler(() => this.onPersistentDrift());
-        this.wikiSuggest = new SeekWikilinkSuggest(this.app);
+        this.wikiSuggest = new SeekWikilinkSuggest(this.app, (query, source) => this.searchWikilinks(query, source));
         this.registerEditorSuggest(this.wikiSuggest);
         if (this.settings.wikilinkSuggestions) this.setWikilinkSuggestions(true);
         this.addSettingTab(new SeekSettingTab(this.app, this));
@@ -953,6 +954,16 @@ export default class SeekPlugin extends Plugin {
     // Set true the instant onunload starts so async callbacks (the WebGPU
     // device-lost handler) can't resurrect a teardown-in-progress iframe.
     private unloading = false;
+
+    private async searchWikilinks(query: string, sourcePath: string): Promise<WikiHit[]> {
+        return this.withQueryInFlight(async () => {
+            await this.ensureModelLoaded();
+            if (this.unloading || !this.settings.wikilinkSuggestions) return [];
+            return searchWikiHits(query, sourcePath, {
+                app: this.app, store: this.store, settings: this.settings, orchestrator: this.orchestrator,
+            });
+        });
+    }
 
     setWikilinkSuggestions(enabled: boolean): boolean {
         const ok = this.wikiSuggest?.setEnabled(enabled);
