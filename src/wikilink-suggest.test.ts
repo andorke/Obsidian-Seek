@@ -61,22 +61,48 @@ function makeSuggest() {
     } as unknown as Editor;
     const suggests: object[] = [{}];
     const workspace = { editorSuggest: { suggests }, activeEditor: { editor, file } };
-    const app = { workspace } as unknown as App;
+    const target = { path: hit.path, basename: hit.basename, extension: 'md' };
+    const getFileByPath = vi.fn((): typeof target | null => target);
+    const app = {
+        workspace,
+        vault: { getFileByPath },
+        metadataCache: {
+            fileToLinktext: () => hit.basename,
+            getFirstLinkpathDest: () => target,
+        },
+    } as unknown as App;
+    const validate = vi.fn(async () => true);
     const search = vi.fn(async (_query: string, _source: string): Promise<WikiHit[]> => [hit]);
     const generation = vi.fn(() => 1);
     const warm = vi.fn(() => true);
-    const suggest = new SeekWikilinkSuggest(app, search, generation, warm);
+    const suggest = new SeekWikilinkSuggest(app, search, generation, warm, validate);
     suggests.push(suggest);
     suggest.setEnabled(true);
     const show = vi.spyOn(suggest as unknown as { showSuggestions(rows: unknown[]): void }, 'showSuggestions');
-    function type(q: string) {
-        line = '[[' + q + ']]';
+    function type(q: string, suffix = ']]') {
+        line = '[[' + q + suffix;
         cursor = { line: 0, ch: 2 + q.length };
         const context: EditorSuggestContext = { editor, file, start: { line: 0, ch: 0 }, end: cursor, query: q };
         suggest.context = context;
         return suggest.getSuggestions(context);
     }
-    return { suggest, search, show, type, workspace, editor, app, cm, generation, warm };
+    return {
+        suggest,
+        search,
+        show,
+        type,
+        workspace,
+        editor,
+        app,
+        cm,
+        generation,
+        warm,
+        getFileByPath,
+        validate,
+        move: () => {
+            cursor = { line: 0, ch: 1 };
+        },
+    };
 }
 
 describe('inline results', () => {
@@ -204,5 +230,83 @@ describe('inline results', () => {
         type('ошибка');
         await vi.advanceTimersByTimeAsync(160);
         expect(show).toHaveBeenLastCalledWith([expect.objectContaining({ kind: 'status' })]);
+    });
+});
+
+describe('confirming a result', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+    const enter = { isComposing: false } as KeyboardEvent;
+    async function selected(suffix = ']]') {
+        const s = makeSuggest();
+        s.type('мысль', suffix);
+        await vi.advanceTimersByTimeAsync(151);
+        const row = s.show.mock.calls[0][0][0] as Parameters<typeof s.suggest.renderSuggestion>[0];
+        return { ...s, row };
+    }
+    it.each([
+        ['', ''],
+        [']]', ''],
+        ['|моя подпись]] рядом [[План]]', '|моя подпись'],
+    ])('replaces only the current target before "%s"', async (suffix, alias) => {
+        const { editor, suggest, row, validate } = await selected(suffix);
+        suggest.selectSuggestion(row, enter);
+        suggest.selectSuggestion(row, enter);
+        await vi.advanceTimersByTimeAsync(1);
+        const link = '[[' + hit.basename + alias + ']]';
+        expect(validate).toHaveBeenCalledTimes(1);
+        expect(editor.transaction).toHaveBeenCalledTimes(1);
+        expect(editor.transaction).toHaveBeenCalledWith(
+            {
+                changes: [
+                    {
+                        from: { line: 0, ch: 0 },
+                        to: { line: 0, ch: 7 + alias.length + (suffix ? 2 : 0) },
+                        text: link,
+                    },
+                ],
+                selection: { from: { line: 0, ch: link.length } },
+            },
+            'input.complete',
+        );
+    });
+    it.each(['removed', 'reindex', 'cursor', 'file', 'escape', 'new input', 'disabled', 'error'])(
+        'leaves text intact on %s during validation',
+        async (cause) => {
+            const { row, editor, suggest, getFileByPath, generation, workspace, validate, move, type } =
+                await selected();
+            let finish!: (ok: boolean) => void;
+            validate.mockImplementationOnce(
+                () =>
+                    new Promise((r) => {
+                        finish = r;
+                    }),
+            );
+            suggest.selectSuggestion(row, enter);
+            if (cause === 'removed') getFileByPath.mockReturnValue(null);
+            if (cause === 'reindex') generation.mockReturnValue(2);
+            if (cause === 'cursor') move();
+            if (cause === 'file') workspace.activeEditor.file = { path: 'Else.md' } as TFile;
+            if (cause === 'escape') suggest.close();
+            if (cause === 'new input') type('замена');
+            if (cause === 'disabled') suggest.setEnabled(false);
+            finish(cause !== 'error');
+            await vi.advanceTimersByTimeAsync(1);
+            expect(editor.transaction).not.toHaveBeenCalled();
+        },
+    );
+    it('does not insert on IME confirmation, stale row or status', async () => {
+        const { editor, suggest, row, validate, type } = await selected();
+        suggest.selectSuggestion(row, { isComposing: true } as KeyboardEvent);
+        suggest.selectSuggestion(type('')[0], enter);
+        suggest.selectSuggestion(row, enter);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(validate).not.toHaveBeenCalled();
+        expect(editor.transaction).not.toHaveBeenCalled();
     });
 });

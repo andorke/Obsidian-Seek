@@ -18,7 +18,7 @@
 
 import { Modal, Notice, Plugin, TFile } from 'obsidian';
 import type { App } from 'obsidian';
-import { searchWikiHits, type WikiHit } from './wikilink-search';
+import { isCurrentWikiHit, searchWikiHits, type WikiHit, type WikiSearchDeps } from './wikilink-search';
 import { SeekWikilinkSuggest } from './wikilink-suggest';
 import { LocalEmbedder, LOCAL_MODEL, LEGACY_ENGLISH_MODEL_ID, EMBEDDING_DIM } from './embedder';
 import { activeModelSpec, resolveOverrideSpec, evictStaleModelCaches, deleteModelCaches, probeModelDownloaded, MODEL_REGISTRY } from './model-registry';
@@ -530,6 +530,7 @@ export default class SeekPlugin extends Plugin {
         this.wikiSuggest = new SeekWikilinkSuggest(
             this.app, (query, source) => this.searchWikilinks(query, source),
             () => this.orchestrator.currentGeneration(), () => this.embedder.loaded,
+            hit => isCurrentWikiHit(hit, this.wikiSearchDeps()),
         );
         this.registerEditorSuggest(this.wikiSuggest);
         if (this.settings.wikilinkSuggestions) this.setWikilinkSuggestions(true);
@@ -958,13 +959,15 @@ export default class SeekPlugin extends Plugin {
     // device-lost handler) can't resurrect a teardown-in-progress iframe.
     private unloading = false;
 
+    private wikiSearchDeps(): WikiSearchDeps {
+        return { app: this.app, store: this.store, settings: this.settings, orchestrator: this.orchestrator };
+    }
+
     private async searchWikilinks(query: string, sourcePath: string): Promise<WikiHit[]> {
         return this.withQueryInFlight(async () => {
             await this.ensureModelLoaded();
             if (this.unloading || !this.settings.wikilinkSuggestions) return [];
-            return searchWikiHits(query, sourcePath, {
-                app: this.app, store: this.store, settings: this.settings, orchestrator: this.orchestrator,
-            });
+            return searchWikiHits(query, sourcePath, this.wikiSearchDeps());
         });
     }
 

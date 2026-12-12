@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { App, TFile } from 'obsidian';
 import {
     buildNoteLink,
+    buildWikiTarget,
     headingSubpath,
     resolveInsertLinkAlias,
     resolveInsertLinkSubpath,
@@ -93,5 +94,22 @@ describe('buildNoteLink', () => {
         expect(buildNoteLink(app, file)).toBe('[[Note Title]]');
         expect(buildNoteLink(app, file, { subpath: '#H', alias: 'test' }))
             .toBe('[[Note Title#H|test]]');
+    });
+});
+
+describe('buildWikiTarget', () => {
+    const target = {path:'Проекты/План.md',extension:'md'} as TFile;
+    const app = {metadataCache:{
+        fileToLinktext:()=> 'План',
+        getFirstLinkpathDest:(link:string)=>link==='План'?{path:'Другое/План.md'}:target,
+    }} as unknown as App;
+    it('can disambiguate a duplicate excluded from the visible list',()=>{
+        expect(buildWikiTarget(app,target,'День.md')).toBe('[[Проекты/План]]');
+        expect(buildWikiTarget(app,target,'День.md','наш план')).toBe('[[Проекты/План|наш план]]');
+    });
+    it('refuses unresolved targets and wiki delimiters',()=>{
+        const stale = {metadataCache:{fileToLinktext:()=> 'План',getFirstLinkpathDest:()=> null}} as unknown as App;
+        expect(buildWikiTarget(stale,target,'День.md')).toBeNull();
+        expect(buildWikiTarget(app,{path:'Проекты/П#лан.md',extension:'md'} as TFile,'День.md')).toBeNull();
     });
 });

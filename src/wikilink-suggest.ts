@@ -7,6 +7,7 @@ import {
     type EditorPosition,
     type TFile,
 } from 'obsidian';
+import { buildWikiTarget, isInsertableMarkdownFile } from './insert-link';
 import { insideCode, parseWikiTarget } from './wikilink-context';
 import { setWikiPriority } from './wikilink-priority';
 import type { WikiHit } from './wikilink-search';
@@ -39,12 +40,14 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
     private running = false;
     private queued?: Request;
     private rows: WikiRow[] = [];
+    private confirming?: Request;
 
     constructor(
         app: App,
         private readonly search: (query: string, source: string) => Promise<WikiHit[]>,
         private readonly generation: () => number,
         private readonly modelLoaded: () => boolean,
+        private readonly validate: (hit: WikiHit) => Promise<boolean>,
     ) {
         super(app);
         this.limit = 4;
@@ -170,5 +173,46 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
         if (row.folder) el.createSpan({ cls: 'seek-wikilink-folder', text: row.folder });
     }
 
-    selectSuggestion(): void {}
+    selectSuggestion(row: WikiRow, evt: MouseEvent | KeyboardEvent): void {
+        const req = this.request;
+        if (
+            !req ||
+            row.kind !== 'hit' ||
+            !this.rows.includes(row) ||
+            this.confirming === req ||
+            ('isComposing' in evt && evt.isComposing) ||
+            !this.current(req)
+        )
+            return;
+        this.confirming = req;
+        void this.insert(req, row.hit);
+    }
+
+    private async insert(req: Request, hit: WikiHit): Promise<void> {
+        try {
+            if (!(await this.validate(hit)) || !this.current(req)) return;
+            const file = this.app.vault.getFileByPath(hit.path);
+            if (!isInsertableMarkdownFile(file) || file.path !== hit.path) return;
+            const { editor, start, end, query } = req.context;
+            const target = parseWikiTarget(req.line, end.ch);
+            if (!target || target.from !== start.ch || target.query !== query || insideCode(editor, end)) return;
+            const link = buildWikiTarget(this.app, file, req.source, target.alias);
+            if (!link) return;
+            const to = { line: end.line, ch: target.to };
+            const after = { line: end.line, ch: start.ch + link.length };
+            editor.transaction(
+                {
+                    changes: [{ from: start, to, text: link }],
+                    selection: { from: after },
+                },
+                'input.complete',
+            );
+        } catch {
+            // The index/vault can disappear during validation. Never fall back to
+            // inserting an unverified path or logging the contents of the line.
+        } finally {
+            if (this.confirming === req) this.confirming = undefined;
+            if (this.request === req) this.close();
+        }
+    }
 }
