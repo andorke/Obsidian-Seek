@@ -546,6 +546,7 @@ export interface SeekSettings {
     // "full results only" modal — just the query field and the result list.
     // Pure presentation; applies to the next time the search modal opens.
     showHotkeyHints: boolean;
+    wikilinkSuggestions: boolean;
 
     // Where the ALT open gesture sends a result. Opening a result is one of two
     // gestures: a plain Enter/click replaces the current tab and dismisses the
@@ -714,6 +715,7 @@ export const DEFAULT_SETTINGS: SeekSettings = {
     showScores: false,         // OFF by default: per-result score line (Matching % · recency · title); opt-in via Display settings. (Also auto-hidden until the corpus is calibrated — ≥200 notes + full pass.) Default-only flip, no migration: installs that already persisted showScores keep their choice.
     verboseTrace: false,       // OFF: persist only the top-10 ranking trace per search (what the report shows); ON = full 50-deep tail for offline eval. Diagnostic-only, no UI
     redactReport: true,        // ON: salted tokens for paths/titles/queries in the generated report — the share-safe default for a file made to be pasted into a public issue; see field comment
+    wikilinkSuggestions: false,
     showHotkeyHints: true,     // ON: show the modal footer keyboard-hint bar + result counter; OFF = full-results-only modal
     altOpenLocation: 'tab',    // ⌘/Ctrl open target (tab/split/window); 'tab' preserves the historical background-new-tab fan-out. New key, no migration: Object.assign backfills
     searchEventRelay: false,   // OFF (hidden): workspace-event relay for a companion logger plugin; set true in data.json to enable — see field comment

@@ -961,6 +961,15 @@ export class SeekSettingTab extends PluginSettingTab {
                 .onChange(async v => { this.s.showScores = v; await this.save(); }));
 
         new Setting(containerEl)
+            .setName('Wikilink suggestions')
+            .setDesc('Suggest only notes in the Seek index when typing [[. Replaces the built-in note suggestions.')
+            .addToggle(t => t.setValue(this.s.wikilinkSuggestions).onChange(async v => {
+                const enabled = this.plugin.setWikilinkSuggestions(v);
+                if (enabled !== v) t.setValue(enabled);
+                await this.save();
+            }));
+
+        new Setting(containerEl)
             .setName('Keyboard hints bar')
             .setDesc('Displays a keyboard hint bar under results in the results modal.')
             .addToggle(t => t.setValue(this.s.showHotkeyHints).onChange(async v => { this.s.showHotkeyHints = v; await this.save(); }));

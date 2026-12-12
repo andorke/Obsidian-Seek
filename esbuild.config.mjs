@@ -66,7 +66,7 @@ if (wgslEngineSrc.includes('</script')) throw new Error('WGSL engine bundle cont
 const context = await esbuild.context({
     entryPoints: ['src/main.ts'],
     bundle: true,
-    external: ['obsidian', 'electron', 'node:*'],
+    external: ['obsidian', '@codemirror/language', 'electron', 'node:*'],
     format: 'cjs',
     target: 'es2022',
     platform: 'browser',

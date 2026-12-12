@@ -18,6 +18,7 @@
 
 import { Modal, Notice, Plugin, TFile } from 'obsidian';
 import type { App } from 'obsidian';
+import { SeekWikilinkSuggest } from './wikilink-suggest';
 import { LocalEmbedder, LOCAL_MODEL, LEGACY_ENGLISH_MODEL_ID, EMBEDDING_DIM } from './embedder';
 import { activeModelSpec, resolveOverrideSpec, evictStaleModelCaches, deleteModelCaches, probeModelDownloaded, MODEL_REGISTRY } from './model-registry';
 import { pluginIdentity, identityMatches, identityFromMeta } from './identity';
@@ -155,6 +156,7 @@ export interface ModelStatus {
 }
 
 export default class SeekPlugin extends Plugin {
+    private wikiSuggest?: SeekWikilinkSuggest;
     private embedder = new LocalEmbedder();
     private store = new IndexStore();
     private logger!: SeekLogger;
@@ -524,6 +526,9 @@ export default class SeekPlugin extends Plugin {
         // fires when persistent frame/BM25 drift survives the cooldown, and we drive the
         // embed-free recovery ladder from the plugin (which owns scheduling + gating).
         this.orchestrator.setPersistentDriftHandler(() => this.onPersistentDrift());
+        this.wikiSuggest = new SeekWikilinkSuggest(this.app);
+        this.registerEditorSuggest(this.wikiSuggest);
+        if (this.settings.wikilinkSuggestions) this.setWikilinkSuggestions(true);
         this.addSettingTab(new SeekSettingTab(this.app, this));
 
         // Incremental indexing: live vault-event triggers + the startup catch-up
@@ -949,7 +954,15 @@ export default class SeekPlugin extends Plugin {
     // device-lost handler) can't resurrect a teardown-in-progress iframe.
     private unloading = false;
 
+    setWikilinkSuggestions(enabled: boolean): boolean {
+        const ok = this.wikiSuggest?.setEnabled(enabled);
+        this.settings.wikilinkSuggestions = enabled && !!ok;
+        if (enabled && !ok) new Notice('Seek: wikilink suggestions unavailable in this version of Obsidian.');
+        return this.settings.wikilinkSuggestions;
+    }
+
     onunload() {
+        this.wikiSuggest?.setEnabled(false);
         this.unloading = true;
         // First thing, synchronously: a session whose record isn't closed at
         // next boot reads as a crash. Reload/disable/quit all pass through here.
