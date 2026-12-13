@@ -6,14 +6,36 @@ describe('parseWikiTarget', () => {
         expect(parseWikiTarget('[[', 2)).toMatchObject({ from: 0, to: 2, query: '' });
         expect(parseWikiTarget('см. [[идея]] дальше', 10)).toMatchObject({ from: 4, to: 12, query: 'идея' });
         expect(parseWikiTarget('[[a]] [[b]]', 9)).toMatchObject({ from: 6, to: 11, query: 'b' });
-        expect(parseWikiTarget('[[план|текст]]', 6)).toMatchObject({ from: 0, to: 14, query: 'план', alias: 'текст' });
+        expect(parseWikiTarget('[[план|текст]]', 6)).toMatchObject({
+            from: 0,
+            to: 14,
+            query: 'план',
+            alias: 'текст',
+        });
         expect(parseWikiTarget('[[план работ]]', 6)).toMatchObject({ query: 'план работ', to: 14 });
         expect(parseWikiTarget('[[тест после', 6)).toMatchObject({ query: 'тест', to: 6 });
         expect(parseWikiTarget('[[тест]', 6)).toMatchObject({ query: 'тест', to: 7 });
     });
-    it.each(['![[фото', '\\[[пример', '[[цель#раздел', '[[цель^блок', '[[план|текст',
-        '[[ссылка]]', '[[цель]дальше', '[[[', 'обычный текст', '`код [[текст'])('ignores %s', text => {
+    it.each([
+        '![[фото',
+        '\\[[пример',
+        '[[цель#раздел',
+        '[[цель^блок',
+        '[[план|текст',
+        '[[ссылка]]',
+        '[[цель]дальше',
+        '[[[',
+        'обычный текст',
+        '`код [[текст',
+    ])('ignores %s', (text) => {
         expect(parseWikiTarget(text, text.length)).toBeNull();
+    });
+    it('preserves escaped table separators outside of the query', () => {
+        expect(parseWikiTarget('| [[план\\|текст]] |', 8)).toMatchObject({
+            query: 'план',
+            alias: 'текст',
+            aliasSeparator: '\\|',
+        });
     });
     it('leaves the heading, block or next link to Obsidian', () => {
         expect(parseWikiTarget('[[цель#раздел]]', 4)).toBeNull();

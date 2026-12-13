@@ -287,6 +287,7 @@ export default class SeekPlugin extends Plugin {
     // True while a heal (peer rebuild / desktop reindex) is running, so the 5-min poll
     // firing mid-reindex doesn't stack a second one (reindexAllInner would queue it).
     private identityHealInFlight = false;
+    private initialIndexChecked = false;
     // The referential-integrity orphan sweep runs once per session (Phase 3), on the
     // first healthy 5-min poll — not at boot (it taxes app-open) and not repeatedly.
     // `Done` latches only on a COMPLETED pass; `Running` guards re-entrancy so an
@@ -586,6 +587,7 @@ export default class SeekPlugin extends Plugin {
             } catch (e) {
                 await this.logger.appendError('sidecar-hydrate-onload', e).catch(() => {});
             } finally {
+                this.initialIndexChecked = true;
                 this.popTaskContext('reconcile');
             }
             // Steer split-config Obsidian Sync users to the visible folder: the
@@ -960,7 +962,11 @@ export default class SeekPlugin extends Plugin {
     private unloading = false;
 
     private wikiSearchDeps(): WikiSearchDeps {
-        return { app: this.app, store: this.store, settings: this.settings, orchestrator: this.orchestrator };
+        return {
+            app: this.app, store: this.store, settings: this.settings, orchestrator: this.orchestrator,
+            indexAvailable: () => !this.unloading && this.initialIndexChecked && !this.identityHealInFlight &&
+                this.indexHealth === 'healthy' && this.embedder.modelId === activeModelSpec(this.settings).key,
+        };
     }
 
     private async searchWikilinks(query: string, sourcePath: string): Promise<WikiHit[]> {

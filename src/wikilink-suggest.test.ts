@@ -218,6 +218,26 @@ describe('inline results', () => {
         expect(parts.join('')).toBe(hit.basename);
     });
 
+    it('suppresses an answer when composition starts while searching', async () => {
+        const { type, search, show, cm } = makeSuggest();
+        let finish!: (value: WikiHit[]) => void;
+        search.mockImplementationOnce(
+            () =>
+                new Promise((r) => {
+                    finish = r;
+                }),
+        );
+        type('набор');
+        await vi.advanceTimersByTimeAsync(151);
+        cm.composing = true;
+        finish([hit]);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(show).not.toHaveBeenCalled();
+        cm.composing = false;
+        await vi.advanceTimersByTimeAsync(160);
+        expect(show).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps empty queries, no hits and errors non-selectable', async () => {
         const { type, search, show } = makeSuggest();
         expect(type('')).toMatchObject([{ kind: 'status' }]);
@@ -252,6 +272,7 @@ describe('confirming a result', () => {
     it.each([
         ['', ''],
         [']]', ''],
+        ['\\|подпись]] | соседняя ячейка', '\\|подпись'],
         ['|моя подпись]] рядом [[План]]', '|моя подпись'],
     ])('replaces only the current target before "%s"', async (suffix, alias) => {
         const { editor, suggest, row, validate } = await selected(suffix);
@@ -275,10 +296,17 @@ describe('confirming a result', () => {
             'input.complete',
         );
     });
-    it.each(['removed', 'reindex', 'cursor', 'file', 'escape', 'new input', 'disabled', 'error'])(
+    it('ignores clicks during an IME composition', async () => {
+        const { cm, suggest, row, validate } = await selected();
+        cm.composing = true;
+        suggest.selectSuggestion(row, {} as MouseEvent);
+        expect(validate).not.toHaveBeenCalled();
+    });
+
+    it.each(['ime', 'removed', 'reindex', 'cursor', 'file', 'escape', 'new input', 'disabled', 'error'])(
         'leaves text intact on %s during validation',
         async (cause) => {
-            const { row, editor, suggest, getFileByPath, generation, workspace, validate, move, type } =
+            const { row, editor, suggest, getFileByPath, generation, workspace, validate, move, type, cm } =
                 await selected();
             let finish!: (ok: boolean) => void;
             validate.mockImplementationOnce(
@@ -288,6 +316,7 @@ describe('confirming a result', () => {
                     }),
             );
             suggest.selectSuggestion(row, enter);
+            if (cause === 'ime') cm.composing = true;
             if (cause === 'removed') getFileByPath.mockReturnValue(null);
             if (cause === 'reindex') generation.mockReturnValue(2);
             if (cause === 'cursor') move();

@@ -110,16 +110,22 @@ export function isInsertableMarkdownFile(file: TFile | null): file is TFile {
     return file != null && file.extension === 'md';
 }
 
+export function supportsWikiPath(path: string): boolean {
+    return !/[\[\]#^|\r\n]/.test(path);
+}
+
 // An explicit "[[" always stays a wikilink, even in a vault configured to
 // generate Markdown links. Resolve against the whole vault, including files
 // outside the Seek index that could shadow a shorter link.
-export function buildWikiTarget(app: App, file: TFile, sourcePath: string, alias?: string): string | null {
-    if (!isInsertableMarkdownFile(file) || /[\[\]#^|\r\n]/.test(file.path)) return null;
+export function buildWikiTarget(
+    app: App, file: TFile, sourcePath: string, alias?: string, separator: '|' | '\\|' = '|',
+): string | null {
+    if (!isInsertableMarkdownFile(file) || !supportsWikiPath(file.path)) return null;
     const cache = app.metadataCache;
     const short = cache.fileToLinktext(file, sourcePath, true);
     for (const path of new Set([short, file.path.slice(0, -3)])) {
         if (!path || cache.getFirstLinkpathDest(path, sourcePath)?.path !== file.path) continue;
-        return '[[' + path + (alias === undefined ? '' : '|' + alias) + ']]';
+        return '[[' + path + (alias === undefined ? '' : separator + alias) + ']]';
     }
     return null;
 }

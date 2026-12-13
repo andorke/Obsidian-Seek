@@ -5,6 +5,7 @@ export interface WikiTarget {
     to: number;
     query: string;
     alias?: string;
+    aliasSeparator?: '\\|';
 }
 
 function escaped(line: string, at: number): boolean {
@@ -33,10 +34,14 @@ export function parseWikiTarget(line: string, ch: number): WikiTarget | null {
     const end = tail ? ch + tail[1].length : ch;
     const inner = line.slice(from + 2, end);
     const bar = inner.indexOf('|');
-    const query = bar < 0 ? inner : inner.slice(0, bar);
+    const tableAlias = bar > 0 && escaped(inner, bar);
+    const query = bar < 0 ? inner : inner.slice(0, tableAlias ? bar - 1 : bar);
     if (/[#^]/.test(query)) return null;
     const to = tail ? end + 2 : ch + (rest.startsWith(']') ? 1 : 0);
-    return { from, to, query, ...(bar < 0 ? {} : { alias: inner.slice(bar + 1) }) };
+    const target: WikiTarget = { from, to, query };
+    if (bar >= 0) target.alias = inner.slice(bar + 1);
+    if (tableAlias) target.aliasSeparator = '\\|';
+    return target;
 }
 
 // Consult Obsidian's live CM6 tree rather than cached file metadata (unsaved
@@ -54,7 +59,9 @@ export function insideCode(editor: Editor, at: EditorPosition): boolean {
                 }
                 return false;
             }
-        } catch { /* No language package in this host. */ }
+        } catch {
+            /* No language package in this host. */
+        }
     }
     let fence = '';
     for (let i = 0; i <= at.line; i++) {

@@ -10,7 +10,7 @@ import {
 import { buildWikiTarget, isInsertableMarkdownFile } from './insert-link';
 import { insideCode, parseWikiTarget } from './wikilink-context';
 import { setWikiPriority } from './wikilink-priority';
-import type { WikiHit } from './wikilink-search';
+import { WikiIndexUnavailable, type WikiHit } from './wikilink-search';
 
 type WikiRow = { kind: 'hit'; hit: WikiHit; folder?: string } | { kind: 'status'; text: string };
 interface Request {
@@ -23,6 +23,10 @@ interface Request {
 // EditorSuggest's promise handler can paint after Esc or over a newer query.
 // Keep rendering inside the host, but publish only the currently active request.
 type Presenter = { showSuggestions?: (rows: WikiRow[]) => void };
+
+function composing(editor: Editor): boolean {
+    return !!(editor as Editor & { cm?: { composing: boolean } }).cm?.composing;
+}
 
 function resultRows(hits: WikiHit[]): WikiRow[] {
     const names = hits.map((hit) => hit.basename.normalize('NFC').toLowerCase());
@@ -128,7 +132,7 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
             if (this.request === req) this.close();
             return;
         }
-        if ((req.context.editor as Editor & { cm?: { composing: boolean } }).cm?.composing) {
+        if (composing(req.context.editor)) {
             this.schedule(req);
             return;
         }
@@ -144,8 +148,9 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
         try {
             const hits = await this.search(req.context.query.trim(), req.source);
             rows = hits.length ? resultRows(hits) : [{ kind: 'status', text: 'В индексе ничего не нашлось' }];
-        } catch {
-            rows = [{ kind: 'status', text: 'Поиск Seek недоступен' }];
+        } catch (error) {
+            const text = error instanceof WikiIndexUnavailable ? error.message : 'Поиск Seek недоступен';
+            rows = [{ kind: 'status', text }];
         } finally {
             this.running = false;
             const next = this.queued;
@@ -154,6 +159,7 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
         }
         if (this.request !== req) return;
         if (!this.current(req)) return this.close();
+        if (composing(req.context.editor)) return this.schedule(req);
         this.rows = rows;
         (this as Presenter).showSuggestions?.(rows);
     }
@@ -180,6 +186,7 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
             row.kind !== 'hit' ||
             !this.rows.includes(row) ||
             this.confirming === req ||
+            composing(req.context.editor) ||
             ('isComposing' in evt && evt.isComposing) ||
             !this.current(req)
         )
@@ -190,13 +197,13 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
 
     private async insert(req: Request, hit: WikiHit): Promise<void> {
         try {
-            if (!(await this.validate(hit)) || !this.current(req)) return;
+            if (!(await this.validate(hit)) || !this.current(req) || composing(req.context.editor)) return;
             const file = this.app.vault.getFileByPath(hit.path);
             if (!isInsertableMarkdownFile(file) || file.path !== hit.path) return;
             const { editor, start, end, query } = req.context;
             const target = parseWikiTarget(req.line, end.ch);
             if (!target || target.from !== start.ch || target.query !== query || insideCode(editor, end)) return;
-            const link = buildWikiTarget(this.app, file, req.source, target.alias);
+            const link = buildWikiTarget(this.app, file, req.source, target.alias, target.aliasSeparator);
             if (!link) return;
             const to = { line: end.line, ch: target.to };
             const after = { line: end.line, ch: start.ch + link.length };
