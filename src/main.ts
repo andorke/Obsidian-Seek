@@ -532,6 +532,7 @@ export default class SeekPlugin extends Plugin {
             this.app, (query, source) => this.searchWikilinks(query, source),
             () => this.orchestrator.currentGeneration(), () => this.embedder.loaded,
             hit => isCurrentWikiHit(hit, this.wikiSearchDeps()),
+            () => this.wikiIndexUpdating(),
         );
         this.registerEditorSuggest(this.wikiSuggest);
         if (this.settings.wikilinkSuggestions) this.setWikilinkSuggestions(true);
@@ -960,6 +961,11 @@ export default class SeekPlugin extends Plugin {
     // Set true the instant onunload starts so async callbacks (the WebGPU
     // device-lost handler) can't resurrect a teardown-in-progress iframe.
     private unloading = false;
+
+    private wikiIndexUpdating(): boolean {
+        return !this.initialIndexChecked || this.identityHealInFlight ||
+            this.indexHealth === 'recovering' || this.orchestrator.isWriting();
+    }
 
     private wikiSearchDeps(): WikiSearchDeps {
         return {

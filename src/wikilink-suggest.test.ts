@@ -1,6 +1,6 @@
 import { Platform, type App, type Editor, type EditorSuggestContext, type TFile } from 'obsidian';
 import { SeekWikilinkSuggest } from './wikilink-suggest';
-import type { WikiHit } from './wikilink-search';
+import { WikiIndexUnavailable, type WikiHit } from './wikilink-search';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setWikiPriority } from './wikilink-priority';
@@ -75,7 +75,8 @@ function makeSuggest() {
     const search = vi.fn(async (_query: string, _source: string): Promise<WikiHit[]> => [hit]);
     const generation = vi.fn(() => 1);
     const warm = vi.fn(() => true);
-    const suggest = new SeekWikilinkSuggest(app, search, generation, warm, validate);
+    const updating = vi.fn(() => false);
+    const suggest = new SeekWikilinkSuggest(app, search, generation, warm, validate, updating);
     suggests.push(suggest);
     suggest.setEnabled(true);
     const show = vi.spyOn(suggest as unknown as { showSuggestions(rows: unknown[]): void }, 'showSuggestions');
@@ -96,6 +97,7 @@ function makeSuggest() {
         app,
         cm,
         generation,
+        updating,
         warm,
         getFileByPath,
         validate,
@@ -182,6 +184,63 @@ describe('inline results', () => {
         finish([hit]);
         await vi.advanceTimersByTimeAsync(1);
         expect(show).not.toHaveBeenCalled();
+    });
+
+    it('waits out a long mobile hydrate and searches the new generation without another keystroke', async () => {
+        (Platform as { isMobile: boolean }).isMobile = true;
+        const { type, updating, generation, search, show } = makeSuggest();
+        updating.mockReturnValue(true);
+        type('новая мысль');
+        await vi.advanceTimersByTimeAsync(47000);
+        expect(show).toHaveBeenCalledTimes(1);
+        expect(show).toHaveBeenLastCalledWith([{ kind: 'status', text: 'Обновляю индекс…' }]);
+        expect(search).not.toHaveBeenCalled();
+        generation.mockReturnValue(2);
+        updating.mockReturnValue(false);
+        search.mockResolvedValueOnce([{ ...hit, generation: 2 }]);
+        await vi.advanceTimersByTimeAsync(1100);
+        expect(search).toHaveBeenCalledTimes(1);
+        expect(show).toHaveBeenLastCalledWith([expect.objectContaining({ kind: 'hit' })]);
+    });
+
+    it('drops the first answer if a writer starts during model load and retries on the new index', async () => {
+        const { type, updating, generation, search, show } = makeSuggest();
+        search.mockImplementationOnce(async () => {
+            updating.mockReturnValue(true);
+            throw new WikiIndexUnavailable();
+        });
+        type('мысль');
+        await vi.advanceTimersByTimeAsync(180);
+        expect(show).toHaveBeenLastCalledWith([{ kind: 'status', text: 'Обновляю индекс…' }]);
+        generation.mockReturnValue(2);
+        updating.mockReturnValue(false);
+        search.mockResolvedValueOnce([{ ...hit, generation: 2 }]);
+        await vi.advanceTimersByTimeAsync(1100);
+        expect(search).toHaveBeenCalledTimes(2);
+        expect(show).toHaveBeenLastCalledWith([expect.objectContaining({ kind: 'hit' })]);
+    });
+
+    it.each(['close', 'move', 'new text', 'disable'])('cancels the waiting query on %s', async (cause) => {
+        const { type, suggest, updating, move, search } = makeSuggest();
+        updating.mockReturnValue(true);
+        type('прежний');
+        await vi.advanceTimersByTimeAsync(250);
+        if (cause === 'close') suggest.close();
+        if (cause === 'move') move();
+        if (cause === 'new text') type('другой');
+        if (cause === 'disable') suggest.setEnabled(false);
+        updating.mockReturnValue(false);
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(search.mock.calls.map(([q]) => q)).toEqual(cause === 'new text' ? ['другой'] : []);
+    });
+
+    it('never retries a genuinely incompatible index', async () => {
+        const { type, search, show } = makeSuggest();
+        search.mockRejectedValue(new WikiIndexUnavailable());
+        type('мысль');
+        await vi.advanceTimersByTimeAsync(5500);
+        expect(search).toHaveBeenCalledTimes(1);
+        expect(show).toHaveBeenLastCalledWith([{ kind: 'status', text: 'Индекс Seek пока недоступен' }]);
     });
 
     it('distinguishes model startup from an ordinary lookup', async () => {

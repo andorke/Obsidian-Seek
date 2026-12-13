@@ -18,6 +18,7 @@ interface Request {
     source: string;
     line: string;
     generation: number;
+    waiting?: boolean;
 }
 
 // EditorSuggest's promise handler can paint after Esc or over a newer query.
@@ -52,6 +53,7 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
         private readonly generation: () => number,
         private readonly modelLoaded: () => boolean,
         private readonly validate: (hit: WikiHit) => Promise<boolean>,
+        private readonly indexUpdating: () => boolean,
     ) {
         super(app);
         this.limit = 4;
@@ -84,7 +86,7 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
         super.close();
     }
 
-    private current(req: Request): boolean {
+    private sameInput(req: Request): boolean {
         const { editor, end, file } = req.context;
         const active = this.app.workspace.activeEditor;
         if (
@@ -96,12 +98,15 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
             file?.path !== req.source ||
             !editor.hasFocus() ||
             editor.somethingSelected() ||
-            editor.listSelections().length !== 1 ||
-            this.generation() !== req.generation
+            editor.listSelections().length !== 1
         )
             return false;
         const pos = editor.getCursor();
         return pos.line === end.line && pos.ch === end.ch && editor.getLine(pos.line) === req.line;
+    }
+
+    private current(req: Request): boolean {
+        return this.sameInput(req) && this.generation() === req.generation;
     }
 
     getSuggestions(context: EditorSuggestContext): WikiRow[] {
@@ -118,17 +123,22 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
         return [{ kind: 'status', text: 'Ищу…' }];
     }
 
-    private schedule(req: Request): void {
-        this.timer = window.setTimeout(
-            () => {
-                void this.run(req);
-            },
-            Platform.isMobile ? 400 : 150,
-        );
+    private schedule(req: Request, delay = Platform.isMobile ? 400 : 150): void {
+        this.timer = window.setTimeout(() => void this.run(req), delay);
+    }
+
+    // A mobile sidecar sync can take tens of seconds. Check only in-memory
+    // flags while waiting. close() and new input both cancel this timer.
+    private waitForIndex(req: Request): void {
+        if (!req.waiting) {
+            req.waiting = true;
+            (this as Presenter).showSuggestions?.([{ kind: 'status', text: 'Обновляю индекс…' }]);
+        }
+        this.schedule(req, 1000);
     }
 
     private async run(req: Request): Promise<void> {
-        if (!this.current(req)) {
+        if (!this.sameInput(req)) {
             if (this.request === req) this.close();
             return;
         }
@@ -140,9 +150,16 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
             this.queued = req;
             return;
         }
+        if (this.indexUpdating()) return this.waitForIndex(req);
+        // Only a new search can use the refreshed generation. Previously
+        // published rows and a pending insertion keep their original guard.
+        req.generation = this.generation();
         if (!this.modelLoaded()) {
             (this as Presenter).showSuggestions?.([{ kind: 'status', text: 'Загружаю модель…' }]);
+        } else if (req.waiting) {
+            (this as Presenter).showSuggestions?.([{ kind: 'status', text: 'Ищу…' }]);
         }
+        req.waiting = false;
         this.running = true;
         let rows: WikiRow[];
         try {
@@ -158,8 +175,10 @@ export class SeekWikilinkSuggest extends EditorSuggest<WikiRow> {
             if (next) void this.run(next);
         }
         if (this.request !== req) return;
-        if (!this.current(req)) return this.close();
+        if (!this.sameInput(req)) return this.close();
         if (composing(req.context.editor)) return this.schedule(req);
+        if (this.indexUpdating()) return this.waitForIndex(req);
+        if (this.generation() !== req.generation) return this.schedule(req);
         this.rows = rows;
         (this as Presenter).showSuggestions?.(rows);
     }
